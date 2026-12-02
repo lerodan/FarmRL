@@ -3,8 +3,15 @@ import math
 import numpy as np
 import pytest
 
-from farm.config import AppleConfig, CritterConfig, FarmConfig
-from farm.sim.critters import DeathCause, architecture, eat, push_apart, random_population
+from farm.config import AppleConfig, CritterConfig, FarmConfig, FoxConfig, RoundConfig
+from farm.sim.critters import (
+    DeathCause,
+    architecture,
+    eat,
+    nearest_pairs,
+    push_apart,
+    random_population,
+)
 from farm.sim.senses import NEIGHBOR
 from farm.sim.world import World
 
@@ -16,9 +23,18 @@ SATURATED = 20.0
 # A farm where apples appear only when a test puts them there.
 NO_APPLES = AppleConfig(initial_count=0, spawn_interval_ticks=10**6, max_count=5)
 
+# The S2 farm: no foxes, and a round that goes on until every critter is dead.
+NO_FOXES = FoxConfig(count=0)
+UNTIL_ALL_DEAD = RoundConfig(end_alive=0)
+
 
 def small_config(per_species: int = 1, apples: AppleConfig = NO_APPLES) -> FarmConfig:
-    return FarmConfig(critters=CritterConfig(per_species=per_species), apples=apples)
+    return FarmConfig(
+        critters=CritterConfig(per_species=per_species),
+        apples=apples,
+        foxes=NO_FOXES,
+        round=UNTIL_ALL_DEAD,
+    )
 
 
 def constant_genomes(config: FarmConfig, turn: float = 0.0, throttle: float = 0.0) -> dict:
@@ -199,7 +215,7 @@ def test_driving_into_the_fence():
 
 
 def test_critters_stay_inside_the_fence():
-    config = FarmConfig(apples=NO_APPLES)
+    config = FarmConfig(apples=NO_APPLES, foxes=NO_FOXES, round=UNTIL_ALL_DEAD)
     world = World(config, seed=9, genomes=random_population(config, 9))
     for _ in range(600):
         world.step()
@@ -340,6 +356,36 @@ def test_dead_critters_do_not_eat():
     assert count == [0]
 
 
+def pairs(seekers, targets, reach=30.0):
+    found = nearest_pairs(np.array(seekers, float), np.array(targets, float), reach)
+    return [(int(s), int(t)) for s, t in zip(*found, strict=True)]
+
+
+def test_nearest_pairs_two_seekers_one_target():
+    assert pairs([(1000, 600), (1030, 600)], [(1010, 600)]) == [(0, 0)]
+    assert pairs([(1030, 600), (1000, 600)], [(1010, 600)]) == [(1, 0)]
+
+
+def test_nearest_pairs_one_seeker_two_targets():
+    assert pairs([(1000, 600)], [(1015, 600), (1005, 600)]) == [(0, 1)]
+
+
+def test_nearest_pairs_out_of_reach():
+    assert pairs([(1000, 600)], [(1031, 600)]) == []
+    assert pairs([], [(1000, 600)]) == []
+    assert pairs([(1000, 600)], np.zeros((0, 2))) == []
+
+
+def test_nearest_pairs_equal_distances_go_to_the_lower_seeker():
+    assert pairs([(990, 600), (1010, 600)], [(1000, 600)]) == [(0, 0)]
+
+
+def test_nearest_pairs_loser_gets_nothing():
+    # Seeker 1 prefers target 0 (5 units) but seeker 0 is nearer to it (2 units), so seeker 1
+    # gets nothing even though target 1 is within its reach.
+    assert pairs([(998, 600), (1005, 600)], [(1000, 600), (1025, 600)]) == [(0, 0)]
+
+
 def test_an_eaten_apple_leaves_the_field():
     config = small_config()
     world = placed_world(config, constant_genomes(config, throttle=-SATURATED), FAR_APART)
@@ -354,7 +400,7 @@ def test_an_eaten_apple_leaves_the_field():
 
 
 def test_starving_without_food():
-    config = FarmConfig(apples=NO_APPLES)
+    config = FarmConfig(apples=NO_APPLES, foxes=NO_FOXES, round=UNTIL_ALL_DEAD)
     world = World(config, seed=0, genomes=random_population(config, 0))
     for _ in range(1050):
         world.step()
@@ -410,6 +456,19 @@ def test_record_of_a_starved_critter():
     assert record.death_tick == 540
     assert record.death_cause is DeathCause.STARVED
     assert record.energy_s == 0.0
+
+
+def test_record_of_a_caught_critter():
+    config = small_config()
+    world = placed_world(config, constant_genomes(config), FAR_APART)
+    world.critters.apples_eaten[2] = 5
+    world.critters.kill(np.array([2]), tick=700, cause=DeathCause.CAUGHT)
+    record = world.critters.record(2)
+    assert record.species == "mouse"
+    assert not record.alive
+    assert record.apples_eaten == 5
+    assert record.death_tick == 700
+    assert record.death_cause is DeathCause.CAUGHT
 
 
 def test_record_of_a_living_critter():

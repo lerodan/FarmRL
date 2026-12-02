@@ -28,6 +28,7 @@ RANDOM_BRAINS_SALT = 0x6272_6169
 class DeathCause(IntEnum):
     NONE = 0
     STARVED = 1
+    CAUGHT = 2
 
 
 @dataclass(frozen=True)
@@ -122,6 +123,14 @@ class Critters:
         counts = np.bincount(self.species[self.alive], minlength=len(self.names))
         return [(name, int(n)) for name, n in zip(self.names, counts, strict=True)]
 
+    def deaths_by_cause(self) -> list[tuple[str, int]]:
+        """How many critters starved and how many were caught so far."""
+        counts = np.bincount(self.death_cause, minlength=len(DeathCause))
+        return [
+            ("starved", int(counts[DeathCause.STARVED])),
+            ("caught", int(counts[DeathCause.CAUGHT])),
+        ]
+
     def record(self, k: int) -> CritterRecord:
         dead = not self.alive[k]
         return CritterRecord(
@@ -149,15 +158,19 @@ class Critters:
     def push_apart(self) -> None:
         push_apart(self.pos, self.alive, self.radius, self.low, self.high)
 
+    def kill(self, rows: np.ndarray, tick: int, cause: DeathCause) -> None:
+        """Record the death of the critters at `rows` (indices or a mask) at `tick`."""
+        self.alive[rows] = False
+        self.death_tick[rows] = tick
+        self.death_cause[rows] = cause
+
     def drain(self, tick: int) -> np.ndarray:
         """Spend one tick of energy; critters left with none starve at `tick`. Returns them."""
         self.energy[self.alive] -= 1.0
-        starved = self.alive & (self.energy <= 0)
+        starved = np.flatnonzero(self.alive & (self.energy <= 0))
         self.energy[starved] = 0.0
-        self.alive[starved] = False
-        self.death_tick[starved] = tick
-        self.death_cause[starved] = DeathCause.STARVED
-        return np.flatnonzero(starved)
+        self.kill(starved, tick, DeathCause.STARVED)
+        return starved
 
 
 def spawn(
@@ -230,6 +243,39 @@ def push_apart(
     pos[rows] = np.clip(p + shift, low, high)
 
 
+def nearest_pairs(
+    seeker_pos: np.ndarray, target_pos: np.ndarray, reach: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Match seekers to targets that touch them, nearest first.
+
+    Each seeker goes for its nearest target within `reach` of its center, and each target
+    goes to the nearest seeker going for it. On equal distances the lower index wins: the
+    lower target for a seeker, the lower seeker for a target. A seeker that loses its target
+    gets nothing. Eating (critters and apples) and catching (foxes and critters) both follow
+    this rule.
+
+    Returns the winning seekers and their targets, as indices into the two arrays.
+    """
+    empty = np.empty(0, dtype=np.intp)
+    if len(seeker_pos) == 0 or len(target_pos) == 0:
+        return empty, empty
+
+    offset = target_pos[None, :, :] - seeker_pos[:, None, :]
+    dist = np.hypot(offset[..., 0], offset[..., 1])
+    dist[dist > reach] = np.inf
+    choice = dist.argmin(axis=1)
+    best = dist[np.arange(len(seeker_pos)), choice]
+    seeker = np.flatnonzero(np.isfinite(best))
+    if seeker.size == 0:
+        return empty, empty
+    target, d = choice[seeker], best[seeker]
+
+    order = np.lexsort((seeker, d, target))  # by target, then distance, then seeker
+    seeker, target = seeker[order], target[order]
+    _, first = np.unique(target, return_index=True)
+    return seeker[first], target[first]
+
+
 def eat(
     pos: np.ndarray,
     alive: np.ndarray,
@@ -244,29 +290,13 @@ def eat(
     """Resolve eating in place and return the apple slots that were eaten.
 
     A living critter below its maximum energy may eat an apple within `reach` of its center.
-    Each critter goes for its nearest such apple; each apple goes to the nearest critter
-    going for it, ties to the lower row. Losers eat nothing this tick. Energy never goes
-    above the maximum.
+    Who eats which apple follows `nearest_pairs`: ties go to the lower row. Losers eat
+    nothing this tick. Energy never goes above the maximum.
     """
     hungry = np.flatnonzero(alive & (energy < max_energy))
     slots = np.flatnonzero(apple_active)
-    if hungry.size == 0 or slots.size == 0:
-        return np.empty(0, dtype=np.intp)
-
-    offset = apple_pos[slots][None, :, :] - pos[hungry][:, None, :]
-    dist = np.hypot(offset[..., 0], offset[..., 1])
-    dist[dist > reach] = np.inf
-    choice = dist.argmin(axis=1)
-    best = dist[np.arange(hungry.size), choice]
-    going = np.isfinite(best)
-    critter, slot, d = hungry[going], slots[choice[going]], best[going]
-    if critter.size == 0:
-        return np.empty(0, dtype=np.intp)
-
-    order = np.lexsort((critter, d, slot))  # by slot, then distance, then row
-    slot, critter = slot[order], critter[order]
-    _, first = np.unique(slot, return_index=True)
-    winners, eaten = critter[first], slot[first]
+    seekers, targets = nearest_pairs(pos[hungry], apple_pos[slots], reach)
+    winners, eaten = hungry[seekers], slots[targets]
 
     energy[winners] = np.minimum(energy[winners] + energy_per_apple[winners], max_energy[winners])
     apples_eaten[winners] += 1

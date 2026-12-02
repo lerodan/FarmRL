@@ -80,6 +80,7 @@ def test_watch_without_a_mode_is_a_usage_error():
         (["watch", "--empty"], "apple.png"),
         (["snapshot", "--empty", "--out", "x"], "apple.png"),
         (["watch", "--random"], "mouse.png"),
+        (["watch", "--random"], "fox.png"),
     ],
 )
 def test_missing_asset_is_named(tmp_path, command, missing):
@@ -163,3 +164,81 @@ def pixels(surface) -> np.ndarray:
     import pygame
 
     return pygame.surfarray.array3d(surface).copy()
+
+
+# --- 6.1 the end of the round ---
+
+WATCH_SCRIPT = """
+import os
+import sys
+
+os.environ["SDL_VIDEODRIVER"] = "dummy"
+import pygame
+
+import farm.app as app
+from farm.config import CritterConfig, FarmConfig, RoundConfig
+from farm.sim.world import World
+
+steps = []
+original_step = World.step
+
+
+def step(world):
+    original_step(world)
+    steps.append(world.tick)
+
+
+World.step = step
+
+frames = 0
+real_handle_events = app.handle_events
+
+
+def handle_events(pygame, renderer):
+    global frames
+    frames += 1
+    if frames == 10:
+        pygame.event.post(
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="", scancode=0)
+        )
+    return real_handle_events(pygame, renderer)
+
+
+app.handle_events = handle_events
+critters = CritterConfig(per_species=int(sys.argv[1]))
+config = FarmConfig(critters=critters, round=RoundConfig(max_ticks=3))
+app.watch(config, "random", seed=0, scale=0.25)
+print(frames, steps)
+"""
+
+
+@pytest.mark.parametrize(
+    ("per_species", "expected"),
+    [("40", "10 [1, 2, 3]"), ("2", "10 []")],  # ends at the cap at tick 3; over at tick 0
+)
+def test_watch_stops_at_the_end_of_the_round(per_species, expected):
+    result = subprocess.run(
+        [sys.executable, "-c", WATCH_SCRIPT, per_species],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    # The window kept drawing frames after the end, never stepped again, and quit on Esc.
+    assert result.stdout.strip() == expected
+
+
+def test_snapshot_past_the_end_of_the_round(tmp_path, pygame_display):
+    from farm.sim.critters import random_population
+    from farm.sim.round import play_round
+
+    config = FarmConfig()
+    end_tick = play_round(config, seed=0, genomes=random_population(config, 0)).end_tick
+    late, last = tmp_path / "late.png", tmp_path / "last.png"
+    for out, ticks in ((late, 5000), (last, end_tick)):
+        result = run_farm("snapshot", "--random", "--ticks", str(ticks), "--out", str(out))
+        assert result.returncode == 0, result.stderr
+
+    assert png_size(late) == (2150, 1200)
+    images = [pixels(pygame_display.image.load(out)) for out in (late, last)]
+    assert np.array_equal(images[0], images[1])

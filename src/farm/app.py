@@ -35,7 +35,11 @@ def build_world(config: FarmConfig, mode: str, seed: int) -> World:
 
 
 def watch(config: FarmConfig, mode: str, seed: int, scale: float | None = None) -> None:
-    """Open a window and run the farm in `mode` until it is closed or Esc is pressed."""
+    """Open a window and run the farm in `mode` until it is closed or Esc is pressed.
+
+    When the round ends, the farm stops moving and the window keeps showing its last frame,
+    with the HUD saying why, until it is closed.
+    """
     from farm.render.assets import check_assets
 
     check_assets(config)  # fail before any window opens
@@ -67,13 +71,17 @@ def watch(config: FarmConfig, mode: str, seed: int, scale: float | None = None) 
                 screen.blit(pygame.transform.smoothscale(frame, window_size), (0, 0))
             pygame.display.flip()
             clock.tick(config.world.ticks_per_second)
-            world.step()
+            if not world.round_over:
+                world.step()
     finally:
         pygame.quit()
 
 
 def snapshot(config: FarmConfig, mode: str, seed: int, ticks: int, out: Path) -> None:
-    """Run the farm in `mode` for `ticks` ticks without a window and save the frame as a PNG."""
+    """Run the farm in `mode` for `ticks` ticks without a window and save the frame as a PNG.
+
+    If the round ends first, the frame is the round's last tick.
+    """
     from farm.render.assets import check_assets
 
     check_assets(config)
@@ -86,6 +94,8 @@ def snapshot(config: FarmConfig, mode: str, seed: int, ticks: int, out: Path) ->
 
     world = build_world(config, mode, seed)
     for _ in range(ticks):
+        if world.round_over:
+            break
         world.step()
 
     pygame.display.init()

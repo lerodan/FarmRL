@@ -5,6 +5,7 @@ import pytest
 
 from farm.config import AppleConfig, FarmConfig
 from farm.sim.critters import random_population
+from farm.sim.round import Outcome, play_round
 from farm.sim.world import World
 
 
@@ -161,5 +162,25 @@ def test_same_seed_same_round_with_critters():
         b.step()
         assert same_state(a, b)
         assert same_critters(a, b)
+        assert same_foxes(a, b)
     assert a.critters.apples_eaten.sum() > 0, "the round should include some eating"
     assert not a.critters.alive.all(), "the round should include some deaths"
+    assert a.foxes.inside.all(), "the foxes should have come in"
+
+
+def same_foxes(a: World, b: World) -> bool:
+    fa, fb = a.foxes, b.foxes
+    return all(
+        np.array_equal(getattr(fa, name), getattr(fb, name)) for name in ("pos", "inside", "rest")
+    )
+
+
+def test_same_seed_same_results():
+    config = FarmConfig()
+    genomes = random_population(config, 5)
+    a = play_round(config, seed=5, genomes=genomes)
+    b = play_round(config, seed=5, genomes=genomes)
+    assert (a.end_tick, a.end_reason) == (b.end_tick, b.end_reason)
+    for name in ("species", "ticks_alive", "apples_eaten", "outcome"):
+        assert np.array_equal(getattr(a, name), getattr(b, name))
+    assert np.any(a.outcome == Outcome.CAUGHT), "the round should include some catches"

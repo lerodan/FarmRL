@@ -1,4 +1,4 @@
-"""The simulated world: clock, random streams, apples and critters.
+"""The simulated world: clock, random streams, apples, critters and foxes.
 
 State lives in fixed-capacity numpy arrays so that every entity is updated in one
 vectorized operation per tick.
@@ -6,12 +6,14 @@ vectorized operation per tick.
 
 import math
 from collections.abc import Mapping
+from enum import IntEnum
 
 import numpy as np
 
 from farm.config import FarmConfig
 from farm.neuro.brain import forward
-from farm.sim.critters import Critters, eat
+from farm.sim.critters import Critters, DeathCause, eat
+from farm.sim.foxes import Foxes
 from farm.sim.layout import FarmLayout
 from farm.sim.senses import sense
 
@@ -20,8 +22,22 @@ from farm.sim.senses import sense
 # tuple, so appending keeps every existing stream unchanged for the same seed.
 _STREAMS = ("apples", "critters")
 
-NO_FOXES = np.zeros((0, 2))
-"""Fox positions until slice S3 brings foxes in."""
+
+class EndReason(IntEnum):
+    """Why a round ended."""
+
+    FEW_LEFT = 1
+    """Every species was down to `round.end_alive` critters alive or fewer."""
+    TICK_CAP = 2
+    """The round reached `round.max_ticks`."""
+
+    @property
+    def text(self) -> str:
+        return "few critters left" if self is EndReason.FEW_LEFT else "tick cap"
+
+
+class RoundOverError(RuntimeError):
+    """A world was stepped after its round ended."""
 
 
 class World:
@@ -35,7 +51,7 @@ class World:
     ) -> None:
         """`genomes` maps each species name to its genomes, shape (per_species, genome_size).
 
-        Without genomes the world has no critters: the farm with apples only.
+        Without genomes the world has no critters and no foxes: the farm with apples only.
         """
         self.config = config
         self.seed = seed
@@ -58,13 +74,25 @@ class World:
         self._spawn_apples(config.apples.initial_count)
 
         self.critters: Critters | None = None
+        self.foxes: Foxes | None = None
         if genomes is not None:
             self.critters = Critters(config, self.layout, genomes, self._rng["critters"])
+            self.foxes = Foxes(config, self.layout)
+
+        self.end_tick: int | None = None
+        """The tick at which the round ended, or None while it goes on."""
+        self.end_reason: EndReason | None = None
+        self._check_end()
 
     @property
     def seconds(self) -> float:
         """Simulated time since the round started."""
         return self.tick / self.config.world.ticks_per_second
+
+    @property
+    def round_over(self) -> bool:
+        """Whether the round has ended. The empty farm (no critters) never ends."""
+        return self.end_reason is not None
 
     @property
     def apple_count(self) -> int:
@@ -83,18 +111,33 @@ class World:
             c.alive,
             c.energy_fraction,
             self.apple_positions(),
-            NO_FOXES,
+            self.foxes.pos,
             self.layout.interior,
             self.diagonal,
         )
 
     def step(self) -> None:
-        """Advance the world by one tick, in the order of docs/PRD.md section 4.5."""
+        """Advance the world by one tick.
+
+        The order is fixed (spec `round-lifecycle`): sense, think, move and push the critters,
+        move and push the foxes and resolve catches, then eating, energy drain and
+        starvation, then new apples. Then the end of the round is checked.
+
+        Raises `RoundOverError` once the round is over, without changing anything.
+        """
+        if self.round_over:
+            raise RoundOverError(
+                f"the round is over: it ended at tick {self.end_tick} "
+                f"({self.end_reason.text}); create a new world to play another round"
+            )
+        tick = self.tick + 1
         c = self.critters
         if c is not None:
             outputs = forward(c.weights, self.sense())
             c.act(outputs)
             c.push_apart()
+            caught = self.foxes.hunt(tick, c.pos, c.alive, c.radius)
+            c.kill(caught, tick, DeathCause.CAUGHT)
             eaten = eat(
                 c.pos,
                 c.alive,
@@ -107,10 +150,28 @@ class World:
                 reach=c.radius + self.config.apples.radius,
             )
             self.remove_apples(eaten)
-            c.drain(tick=self.tick + 1)
-        self.tick += 1
+            c.drain(tick)
+        self.tick = tick
         if self.tick % self.config.apples.spawn_interval_ticks == 0:
             self._spawn_apples(1)
+        self._check_end()
+
+    def _check_end(self) -> None:
+        """End the round if every species is down to the threshold, or at the tick cap.
+
+        The species condition comes first: when both hold at once, few critters are left.
+        """
+        c = self.critters
+        if c is None or self.round_over:
+            return
+        alive = np.bincount(c.species[c.alive], minlength=len(c.names))
+        if np.all(alive <= self.config.round.end_alive):
+            self.end_reason = EndReason.FEW_LEFT
+        elif self.tick >= self.config.round.max_ticks:
+            self.end_reason = EndReason.TICK_CAP
+        else:
+            return
+        self.end_tick = self.tick
 
     def remove_apples(self, slots: np.ndarray) -> None:
         """Take apples off the field. `slots` indexes `apple_pos` (integer indices or a mask)."""

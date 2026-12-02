@@ -28,7 +28,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_mode(snapshot)
     _add_seed(snapshot)
     snapshot.add_argument(
-        "--ticks", type=_non_negative_int, default=0, help="ticks to run before the snapshot"
+        "--ticks",
+        type=_non_negative_int,
+        default=0,
+        help="ticks to run before the snapshot; with --random it stops early if the round ends",
     )
     snapshot.add_argument("--out", type=Path, required=True, help="PNG file to write")
     return parser
@@ -60,7 +63,8 @@ def _add_mode(parser: argparse.ArgumentParser) -> None:
     mode.add_argument(
         "--random",
         action="store_true",
-        help="critters of every species, with random generation-0 brains drawn from the seed",
+        help="one round of critters with random generation-0 brains drawn from the seed, "
+        "and the foxes",
     )
 
 

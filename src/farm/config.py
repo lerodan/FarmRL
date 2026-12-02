@@ -171,6 +171,43 @@ class BrainConfig:
         _require(self.init_std > 0, "brain.init_std", f"must be positive, got {self.init_std}")
 
 
+@dataclass(frozen=True)
+class FoxConfig:
+    """The foxes: scripted predators that wait in the corner openings, then chase critters."""
+
+    count: int = 4
+    radius: float = 20.0
+    speed: float = 5.0
+    """Distance covered in one tick."""
+    grace_s: float = 3.0
+    """Seconds the foxes wait in the openings at the start of a round."""
+    rest_s: float = 1.0
+    """Seconds a fox stands still after a catch."""
+
+    def __post_init__(self) -> None:
+        _require(self.count >= 0, "foxes.count", f"must not be negative, got {self.count}")
+        _require(self.radius > 0, "foxes.radius", f"must be positive, got {self.radius}")
+        _require(self.speed > 0, "foxes.speed", f"must be positive, got {self.speed}")
+        _require(self.grace_s >= 0, "foxes.grace_s", f"must not be negative, got {self.grace_s}")
+        _require(self.rest_s >= 0, "foxes.rest_s", f"must not be negative, got {self.rest_s}")
+
+
+@dataclass(frozen=True)
+class RoundConfig:
+    """When a round ends."""
+
+    max_ticks: int = 2700
+    """Tick cap: the round ends here if it has not ended before."""
+    end_alive: int = 2
+    """The round ends when every species has at most this many critters alive."""
+
+    def __post_init__(self) -> None:
+        _require(self.max_ticks > 0, "round.max_ticks", f"must be positive, got {self.max_ticks}")
+        _require(
+            self.end_alive >= 0, "round.end_alive", f"must not be negative, got {self.end_alive}"
+        )
+
+
 def spawn_grid(width: float, height: float, count: int) -> tuple[int, int]:
     """Columns and rows of the spawn grid over a `width` x `height` area.
 
@@ -212,6 +249,8 @@ class FarmConfig:
     apples: AppleConfig = field(default_factory=AppleConfig)
     critters: CritterConfig = field(default_factory=CritterConfig)
     brain: BrainConfig = field(default_factory=BrainConfig)
+    foxes: FoxConfig = field(default_factory=FoxConfig)
+    round: RoundConfig = field(default_factory=RoundConfig)
     render: RenderConfig = field(default_factory=RenderConfig)
 
     def __post_init__(self) -> None:
@@ -222,6 +261,11 @@ class FarmConfig:
             "apples.radius",
             f"an apple of radius {self.apples.radius} does not fit inside the fence",
         )
+        _require(
+            2 * self.foxes.radius < min(inside_w, inside_h),
+            "foxes.radius",
+            f"a fox of radius {self.foxes.radius} does not fit inside the fence",
+        )
         court_w, court_h = self.courtyard_size
         cols, rows = spawn_grid(court_w, court_h, self.critters.count)
         diameter = 2 * self.critters.radius
@@ -231,6 +275,16 @@ class FarmConfig:
             f"{self.critters.count} critters do not fit in the courtyard ({court_w} x "
             f"{court_h} units) without overlapping, at a body radius of {self.critters.radius}",
         )
+
+    @property
+    def fox_grace_ticks(self) -> int:
+        """The grace period in whole ticks: foxes neither move nor catch up to this tick."""
+        return round(self.foxes.grace_s * self.world.ticks_per_second)
+
+    @property
+    def fox_rest_ticks(self) -> int:
+        """Ticks a fox rests after a catch."""
+        return round(self.foxes.rest_s * self.world.ticks_per_second)
 
     @property
     def courtyard_size(self) -> tuple[int, int]:

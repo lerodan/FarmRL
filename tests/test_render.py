@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from farm.config import AppleConfig, CritterConfig, FarmConfig
-from farm.sim.critters import random_population
+from farm.sim.critters import DeathCause, random_population
 from farm.sim.world import World
 
 
@@ -27,7 +27,7 @@ def pixels(surface) -> np.ndarray:
 # --- 4.1 assets ---
 
 
-@pytest.mark.parametrize("missing", ["apple.png", "mouse.png"])
+@pytest.mark.parametrize("missing", ["apple.png", "mouse.png", "fox.png"])
 def test_missing_asset_is_named(pygame_display, tmp_path, missing):
     from farm.render.assets import MissingAssetError, assets_dir, load_assets, required_files
 
@@ -271,6 +271,95 @@ def test_hud_reads_the_critters():
     world = critter_world()
     world.critters.alive[[40, 41]] = False
     assert world.critters.alive_by_species() == [("bird", 40), ("rabbit", 38), ("mouse", 40)]
+
+
+# --- 5.1 / 5.2 foxes on screen ---
+
+
+def test_fox_sprite_size(renderer):
+    w, h = renderer.assets.fox.get_size()
+    assert w <= 40 and h <= 40
+    assert max(w, h) == 40
+
+
+def center_pixel(sprite) -> tuple[int, int, int]:
+    """The sprite's pixel that lands on its position when drawn centered."""
+    rect = sprite.get_rect(center=(0, 0))
+    return tuple(sprite.get_at((-rect.left, -rect.top)))[:3]
+
+
+def test_foxes_at_the_start(renderer, pygame_display):
+    from farm.render.frame import draw_foxes
+
+    world = critter_world()
+    canvas = pygame_display.Surface((2150, 1200))
+    rects = draw_foxes(canvas, world.foxes.pos, renderer.assets.fox)
+    assert [rect.center for rect in rects] == [(25, 25), (2125, 25), (25, 1175), (2125, 1175)]
+    assert all(rect.size == renderer.assets.fox.get_size() for rect in rects)
+
+    frame = pixels(renderer.render(world))
+    background = pixels(renderer.background)
+    fox = center_pixel(renderer.assets.fox)
+    for x, y in [(25, 25), (2125, 1175)]:
+        assert np.abs(frame[x, y].astype(int) - fox).max() <= 4
+        assert not np.array_equal(frame[x, y], background[x, y])
+
+
+def test_foxes_above_critters(renderer):
+    world = critter_world(per_species=1)
+    world.critters.pos[0] = (600, 600)  # the bird under a resting fox
+    world.critters.heading[0] = EAST
+    world.foxes.pos[0] = (600, 600)
+    with_fox = pixels(renderer.render(world))[600, 600]
+    world.foxes.pos[0] = (25, 25)
+    bird_only = pixels(renderer.render(world))[600, 600]
+
+    assert np.abs(with_fox.astype(int) - center_pixel(renderer.assets.fox)).max() <= 4
+    assert np.abs(with_fox.astype(int) - bird_only).max() > 50
+
+
+# --- 5.3 HUD with deaths and the end of the round ---
+
+
+def test_hud_with_deaths():
+    from farm.render.frame import hud_text
+
+    alive = [("bird", 40), ("rabbit", 38), ("mouse", 40)]
+    deaths = [("starved", 1), ("caught", 1)]
+    assert hud_text(600, 20.0, 85, 110, alive, deaths) == (
+        "tick 600 · 20.0 s · apples 85/110 · bird 40 · rabbit 38 · mouse 40 · starved 1 · caught 1"
+    )
+
+
+@pytest.mark.parametrize("reason", ["few critters left", "tick cap"])
+def test_hud_at_the_end_of_the_round(reason):
+    from farm.render.frame import hud_text
+
+    alive = [("bird", 2), ("rabbit", 2), ("mouse", 2)]
+    deaths = [("starved", 70), ("caught", 44)]
+    assert hud_text(812, 812 / 30, 85, 110, alive, deaths, reason) == (
+        "tick 812 · 27.1 s · apples 85/110 · bird 2 · rabbit 2 · mouse 2"
+        f" · starved 70 · caught 44 · round over: {reason}"
+    )
+
+
+def test_hud_reads_the_deaths():
+    world = critter_world()
+    critters = world.critters
+    critters.kill(np.array([0]), 5, DeathCause.STARVED)
+    critters.kill(np.array([50, 90]), 5, DeathCause.CAUGHT)
+    assert critters.deaths_by_cause() == [("starved", 1), ("caught", 2)]
+
+
+def test_hud_says_when_the_round_is_over(renderer, monkeypatch):
+    import farm.render.frame as frame
+
+    texts = []
+    monkeypatch.setattr(frame, "draw_hud", lambda surface, font, text: texts.append(text))
+    renderer.render(critter_world(per_species=1))  # 1 per species: over at tick 0
+    renderer.render(World(FarmConfig(), seed=0))
+    assert texts[0].endswith(" · starved 0 · caught 0 · round over: few critters left")
+    assert texts[1] == "tick 0 · 0.0 s · apples 70/110"
 
 
 # --- frames stay opaque on a window with an alpha channel (macOS) ---

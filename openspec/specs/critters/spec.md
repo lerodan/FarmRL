@@ -135,13 +135,6 @@ Energy SHALL be measured in seconds of life left and SHALL drop by one second pe
 - **WHEN** a world runs with critters that never eat
 - **THEN** every bird starves at tick 300, every rabbit at tick 600, and every mouse at tick 1050
 
-### Requirement: Order within a tick
-Each tick SHALL run, in order: sense, think (one batched forward pass), turn and move, resolve collisions, resolve eating, drain energy, resolve starvation, then spawn apples.
-
-#### Scenario: Eating just in time
-- **WHEN** a hungry critter with one tick of energy left touches an apple during a tick
-- **THEN** it eats before its energy drains, and it is still alive after the tick
-
 ### Requirement: Dead critters leave the field
 A dead critter SHALL no longer move, eat, collide, or be sensed by other critters. It SHALL stay in the world's records.
 
@@ -150,11 +143,15 @@ A dead critter SHALL no longer move, eat, collide, or be sensed by other critter
 - **THEN** its position does not change, and no other critter's nearest-critter inputs describe it
 
 ### Requirement: Per-critter records
-The world SHALL record, for every critter: its species, whether it is alive, its energy, its count of apples eaten, and, once it dies, the tick and the cause of its death. In this slice the only cause SHALL be starvation; S3 adds being caught by a fox.
+The world SHALL record, for every critter: its species, whether it is alive, its energy, its count of apples eaten, and, once it dies, the tick and the cause of its death. The cause SHALL be starvation or being caught by a fox.
 
 #### Scenario: Record of a starved critter
 - **WHEN** a bird that ate 2 apples starves at tick 540
 - **THEN** its record shows species bird, not alive, 2 apples eaten, died at tick 540 of starvation
+
+#### Scenario: Record of a caught critter
+- **WHEN** a mouse that ate 5 apples is caught by a fox at tick 700
+- **THEN** its record shows species mouse, not alive, 5 apples eaten, died at tick 700, caught
 
 #### Scenario: Record of a living critter
 - **WHEN** a critter is still alive

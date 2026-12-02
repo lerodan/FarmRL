@@ -13,6 +13,11 @@ world = World(config, seed=1, genomes=random_population(config, 1))
 assert world.critters.count == 120
 for _ in range(100):
     world.step()
+
+from farm.sim.round import play_round
+
+result = play_round(config, seed=1, genomes=random_population(config, 1))
+assert len(result) == 120 and result.end_tick <= 2700
 loaded = sorted(name for name in sys.modules if name.startswith("pygame"))
 assert not loaded, f"pygame was imported: {loaded}"
 print("ok", world.tick)

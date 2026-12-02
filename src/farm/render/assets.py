@@ -21,6 +21,7 @@ REQUIRED_FILES = {
     "courtyard": "tiles_center.png",
     "fence": "floor_wall_damaged.png",
     "apple": "apple.png",
+    "fox": "fox.png",
 }
 
 ASSETS_DIR_ENV = "FARM_ASSETS_DIR"
@@ -45,10 +46,12 @@ class Assets:
     apple: pygame.Surface
     critters: tuple[pygame.Surface, ...]
     """One sprite per species, in the order of the configuration, fitted to the body size."""
+    fox: pygame.Surface
+    """Fitted to the fox body size."""
 
 
 def required_files(config: FarmConfig) -> list[str]:
-    """Every file the renderer needs: tiles, the apple, and each species' sprite."""
+    """Every file the renderer needs: tiles, the apple, the fox, and each species' sprite."""
     return [*REQUIRED_FILES.values(), *(species.sprite for species in config.critters.species)]
 
 
@@ -93,6 +96,7 @@ def load_assets(config: FarmConfig, directory: Path | None = None) -> Assets:
         fence=tile("fence"),
         apple=fit_sprite(load("apple"), APPLE_SPRITE_SCALE * config.apples.radius),
         critters=tuple(fit_sprite(load_file(s.sprite), body) for s in config.critters.species),
+        fox=fit_sprite(load("fox"), 2 * config.foxes.radius),
     )
 
 

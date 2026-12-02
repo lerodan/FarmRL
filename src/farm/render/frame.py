@@ -2,7 +2,7 @@
 
 The window, snapshots and (in S8) the video recorder all use this, so they show the
 same pixels. Layers, bottom to top: background, apples, critters with their heading
-markers, energy gauges, HUD.
+markers, foxes, the critters' energy gauges, HUD.
 """
 
 from collections.abc import Sequence
@@ -46,10 +46,18 @@ def hud_text(
     apple_count: int,
     apple_cap: int,
     alive: Sequence[tuple[str, int]] = (),
+    deaths: Sequence[tuple[str, int]] = (),
+    end: str | None = None,
 ) -> str:
-    """The HUD line; `alive` lists (species, critters alive) when the world has critters."""
+    """The HUD line.
+
+    When the world has critters, `alive` lists (species, critters alive) and `deaths`
+    lists (cause, critters dead of it). `end` says why the round ended, once it has.
+    """
     text = f"tick {tick} · {seconds:.1f} s · apples {apple_count}/{apple_cap}"
-    return "".join([text, *(f" · {name} {count}" for name, count in alive)])
+    counts = [f" · {name} {count}" for name, count in (*alive, *deaths)]
+    over = [f" · round over: {end}"] if end else []
+    return "".join([text, *counts, *over])
 
 
 def gauge_color(fraction: float) -> tuple[int, int, int]:
@@ -84,14 +92,22 @@ class FrameRenderer:
         """Draw the world at its current tick. The returned surface is reused by the next call."""
         self.frame.blit(self.background, (0, 0))
         draw_apples(self.frame, world.apple_positions(), self.assets.apple)
-        alive = ()
+        alive, deaths = (), ()
         if world.critters is not None:
             draw_critters(self.frame, world.critters, self.assets.critters)
+            draw_foxes(self.frame, world.foxes.pos, self.assets.fox)
             if self.show_gauges:
                 draw_gauges(self.frame, world.critters)
             alive = world.critters.alive_by_species()
+            deaths = world.critters.deaths_by_cause()
         text = hud_text(
-            world.tick, world.seconds, world.apple_count, world.config.apples.max_count, alive
+            world.tick,
+            world.seconds,
+            world.apple_count,
+            world.config.apples.max_count,
+            alive,
+            deaths,
+            world.end_reason.text if world.round_over else None,
         )
         draw_hud(self.frame, self.font, text)
         return self.frame
@@ -101,9 +117,7 @@ def draw_apples(
     surface: pygame.Surface, positions: np.ndarray, sprite: pygame.Surface
 ) -> list[pygame.Rect]:
     """Draw one apple sprite centered on each position; return the rectangles drawn."""
-    rects = [sprite.get_rect(center=(round(x), round(y))) for x, y in positions]
-    surface.blits([(sprite, rect) for rect in rects], doreturn=False)
-    return rects
+    return _draw_centered(surface, positions, sprite)
 
 
 def draw_critters(
@@ -137,6 +151,25 @@ def _draw_marker(surface: pygame.Surface, x: float, y: float, heading: float, ra
         (x + ux * base + uy * MARKER_HALF_WIDTH, y + uy * base - ux * MARKER_HALF_WIDTH),
     ]
     pygame.draw.polygon(surface, MARKER_COLOR, points)
+
+
+def draw_foxes(
+    surface: pygame.Surface, positions: np.ndarray, sprite: pygame.Surface
+) -> list[pygame.Rect]:
+    """Draw each fox upright, centered on its position; return the rectangles drawn.
+
+    Foxes are drawn wherever they are, waiting in an opening or inside, with no heading
+    marker and no gauge.
+    """
+    return _draw_centered(surface, positions, sprite)
+
+
+def _draw_centered(
+    surface: pygame.Surface, positions: np.ndarray, sprite: pygame.Surface
+) -> list[pygame.Rect]:
+    rects = [sprite.get_rect(center=(round(x), round(y))) for x, y in positions]
+    surface.blits([(sprite, rect) for rect in rects], doreturn=False)
+    return rects
 
 
 def gauge_rect(x: float, y: float, radius: float) -> pygame.Rect:

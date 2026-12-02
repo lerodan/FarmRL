@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from farm.config import FarmConfig
+from farm.config import FarmConfig, FoxConfig
 from farm.sim.critters import random_population
 from farm.sim.layout import Rect
 from farm.sim.senses import (
@@ -119,16 +119,44 @@ def test_nearest_of_two_apples():
 
 
 def test_farm_without_foxes():
-    config = FarmConfig()
+    config = FarmConfig(foxes=FoxConfig(count=0))
     world = World(config, seed=0, genomes=random_population(config, 0))
     assert not world.sense()[:, 3:9].any()
 
 
 def test_two_nearest_foxes():
-    # Foxes arrive in S3; the sensors already pick the two nearest.
     x = inputs([(1000, 600, EAST)], foxes=[(1000, 900), (1100, 600), (1000, 400)])
     assert x[0, FOX_1] == approx(0, 1, 1 - 100 / D)
     assert x[0, FOX_2] == approx(-1, 0, 1 - 200 / D)
+
+
+def test_two_nearest_of_four_foxes():
+    foxes = [(1100, 600), (1000, 400), (1600, 600), (300, 600)]
+    x = inputs([(1000, 600, EAST)], foxes=foxes)
+    assert x[0, FOX_1] == approx(0, 1, 1 - 100 / D)
+    assert x[0, FOX_2] == approx(-1, 0, 1 - 200 / D)
+
+
+def test_foxes_waiting_in_the_openings():
+    config = FarmConfig()
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    x = world.sense()
+    openings = np.array(world.layout.openings)
+    pos = world.critters.pos
+    dist = np.linalg.norm(pos[:, None, :] - openings[None, :, :], axis=2)
+    nearest = np.sort(dist, axis=1)[:, :2]
+    assert x[:, FOX_1][:, 2] == pytest.approx(1 - nearest[:, 0] / D, abs=1e-6)
+    assert x[:, FOX_2][:, 2] == pytest.approx(1 - nearest[:, 1] / D, abs=1e-6)
+    assert np.all(x[:, FOX_1][:, 2] > 0) and np.all(x[:, FOX_2][:, 2] > 0)
+
+
+def test_a_single_fox():
+    config = FarmConfig(foxes=FoxConfig(count=1))
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    x = world.sense()
+    dist = np.linalg.norm(world.critters.pos - np.array([25.0, 25.0]), axis=1)
+    assert x[:, FOX_1][:, 2] == pytest.approx(1 - dist / D, abs=1e-6)
+    assert not x[:, FOX_2].any()
 
 
 def test_one_fox_leaves_the_second_sensor_empty():

@@ -5,6 +5,8 @@ from farm.config import (
     ConfigError,
     CritterConfig,
     FarmConfig,
+    FoxConfig,
+    RoundConfig,
     SpeciesConfig,
     WorldConfig,
     spawn_grid,
@@ -96,3 +98,44 @@ def test_default_spawn_grid():
 def test_too_many_critters_for_the_courtyard():
     with pytest.raises(ConfigError, match="critters do not fit in the courtyard"):
         FarmConfig(critters=CritterConfig(per_species=400))
+
+
+# --- foxes and the round ---
+
+
+def test_default_foxes():
+    config = FarmConfig()
+    foxes = config.foxes
+
+    assert foxes.count == 4
+    assert foxes.radius == 20.0
+    assert foxes.speed == 5.0
+    assert foxes.grace_s == 3.0
+    assert foxes.rest_s == 1.0
+    assert config.fox_grace_ticks == 90
+    assert config.fox_rest_ticks == 30
+
+
+def test_default_round():
+    round_config = FarmConfig().round
+    assert round_config.max_ticks == 2700
+    assert round_config.end_alive == 2
+
+
+def test_zero_foxes_are_allowed():
+    assert FoxConfig(count=0).count == 0
+
+
+def test_fox_with_zero_speed_is_rejected():
+    with pytest.raises(ConfigError, match=r"foxes\.speed"):
+        FoxConfig(speed=0)
+
+
+def test_negative_end_threshold_is_rejected():
+    with pytest.raises(ConfigError, match=r"round\.end_alive"):
+        RoundConfig(end_alive=-1)
+
+
+def test_fox_that_does_not_fit_is_rejected():
+    with pytest.raises(ConfigError, match=r"foxes\.radius"):
+        FarmConfig(foxes=FoxConfig(radius=600))
