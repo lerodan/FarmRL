@@ -1,0 +1,298 @@
+# PRD — Farm: Neuroevolution POC
+
+## 1. Summary
+
+A small fenced farm where three species of **critters** (birds, rabbits and mice) must eat apples that appear on the grass while avoiding **foxes** that break in through the corners. Each critter is controlled by its own small neural network. Nobody trains the networks with gradients, and nobody tells the critters what to do. Each species runs its own **genetic algorithm**: the critters that survive longest breed the next generation of their species. After a few hundred generations, each species has evolved its own survival strategy.
+
+The POC exists to **teach how reinforcement learning works**, through a technical presentation with videos of the critters at different stages of evolution. The game does not need to be playable.
+
+## 2. Goals and non-goals
+
+### Goals
+
+- G1: A headless, deterministic simulation fast enough to train hundreds of generations in minutes on a laptop.
+- G2: Visible learning: critters at generation 0 behave randomly; critters at the final generation forage and avoid foxes.
+- G3: Different species with different bodies evolve different strategies, using the same brain architecture.
+- G4: A replay and recording tool that renders any saved generation to a window or to an `.mp4` video.
+- G5: A reveal.js presentation, for a technical audience, that explains the network and the genetic algorithm and shows the evolution through videos and charts.
+- G6: The best weights of each species are saved at the end of a run and can be loaded and watched later.
+- G7: The brain and the genetic algorithm know nothing about the farm, so another game could reuse them.
+
+### Non-goals
+
+- A playable game (no player input, no sound, no menus).
+- Gradient-based RL (Q-learning, PPO). It is mentioned in the presentation for contrast only.
+- Evolving network topology (NEAT). The topology is fixed; only weights evolve.
+- Interbreeding between species, or population sizes that change between generations.
+- Learning foxes. Foxes use a fixed scripted AI.
+- GPU, multiprocessing, or distributed training.
+
+## 3. Design principle: no instructions
+
+Reinforcement learning (RL) frames a problem as an **agent** acting in an **environment**, choosing **actions** from **observations** to maximize a **reward**. The mapping from observation to action is the **policy**. Classic RL methods (Q-learning, policy gradients, PPO) improve the policy by gradient descent. **Neuroevolution** solves the same problem without gradients: it treats the policy's weights as a genome, keeps the genomes that scored best, and breeds new ones by crossover and mutation.
+
+This POC never tells a critter what to do. Two choices remain ours, and the presentation must state them:
+
+1. **What a critter can sense.** Senses limit which strategies can evolve. For example, a critter can only learn "I am about to starve, so I will risk running past a fox to reach an apple" because it can sense its own energy.
+2. **What counts as success.** Fitness is **survival time only**. There is no bonus for eating: critters eat because the ones that did not eat died.
+
+Everything else (when to eat, when to flee, whether to stay with the group) is left to selection.
+
+## 4. Simulation
+
+All values in this section are **starting defaults** in a config file. Slice S6 tunes them.
+
+### 4.1 World
+
+- 2150 × 1200 units, close to 16:9 so the farm fills a slide; one unit is one pixel at full resolution. The world diagonal is about 2460.
+- Drawn as a grid of 50 px tiles (43 × 24), scaled from the 64 px source tiles.
+- A fence one tile thick runs around the border, so the area inside the fence is 2050 × 1100. Critters are clamped inside it.
+- A gap in the fence at each of the four corners is where foxes enter.
+- Fixed time step: 30 ticks per simulated second. Videos play at 30 fps, so one tick is one frame.
+- The simulation core is pure numpy and does not import pygame.
+- Every round is fully determined by a seed. The same genomes plus the same seed replay the identical round.
+
+### 4.2 Apples (food)
+
+| Parameter | Default |
+| --- | --- |
+| Apples at round start | 70, at uniform random positions inside the fence |
+| Spawn rate | 1 apple every 4 ticks |
+| Maximum apples on the field | 110 |
+
+- A critter eats an apple by touching it. The apple disappears and the critter gains its species' energy per apple.
+- **A critter with a full energy reserve does not eat**: the apple stays on the field for someone else.
+
+### 4.3 Critters and species
+
+Energy is measured in **seconds of life left**. It drops by one second per second. A critter starts each round with a full reserve, and eating can never take it above its species' maximum. This keeps fast species from stockpiling energy just because they reach apples first.
+
+| Species | Sprite | Speed (px/tick) | Energy per apple (s) | Maximum reserve (s) |
+| --- | --- | --- | --- | --- |
+| Bird | `bird.png` | 8.0 (1.6× fox) | 4 | 10 |
+| Rabbit | `rabbit.png` | 6.75 (1.35× fox) | 8 | 20 |
+| Mouse | `mouse.png` | 5.75 (1.15× fox) | 15 | 35 |
+
+Shared by all species:
+
+| Parameter | Default |
+| --- | --- |
+| Critters per species | 40 (120 in total) |
+| Body radius | 14 px |
+| Maximum turn rate | 0.2 rad/tick |
+
+- Each critter has a species, position, heading, energy and brain.
+- All critters spawn inside a central courtyard (stone tiles), at random positions and headings. Species are mixed.
+- **Soft collision**: critters cannot overlap. Overlapping bodies push each other apart, across all species. Without this, critters of the same species, with near-identical brains, would end up stacked on top of each other and moving as a single body.
+- A critter dies when its energy reaches 0 (**starved**) or when a fox touches it (**caught**). The cause and tick of death are recorded.
+
+Apples are scarce at the start of a round on purpose: 120 critters burn more energy than the field produces. Hunger forces critters to take risks.
+
+### 4.4 Foxes
+
+| Parameter | Default |
+| --- | --- |
+| Number of foxes | 4, one per corner |
+| Entry | Through the corner gaps after a 3 s grace period |
+| Body radius | 20 px |
+| Speed | 5.0 px/tick |
+| Cooldown after a catch | 30 ticks (1 s), standing still |
+
+- Foxes do not eat, do not starve, and have no neural network.
+- Fox AI: every tick, move straight toward the nearest living critter, of any species.
+- A fox catches one critter per touch.
+- Foxes push each other apart (soft collision), so four foxes chasing the same critter do not merge into one.
+- Every critter species is faster than the foxes. Foxes win by cornering critters against the fence, by catching critters that go for apples near them, and by outnumbering them.
+
+### 4.5 Round lifecycle
+
+1. Spawn critters (one per genome) in the courtyard and the initial apples. Foxes wait outside the corners.
+2. Each tick: sense, think (batched forward pass), act, resolve collisions, move foxes (after the grace period), resolve catches, resolve eating, drain energy, resolve starvation, spawn apples.
+3. The round ends when **every species has 2 or fewer critters alive**, or when it reaches the **tick cap** (2700 ticks = 90 s).
+
+A generation may play more than one round, each with a different seed, and average the fitness across them. This reduces luck at a proportional cost in training time. Default: 1 round per generation. S6 decides whether to raise it.
+
+## 5. The critter's brain
+
+### 5.1 Inputs (16)
+
+All sensors are egocentric: angles are measured relative to the critter's heading, so "apple to my left" looks the same anywhere on the map. Each target is encoded as `sin(angle)`, `cos(angle)` and a **proximity** `1 - distance / diagonal`, where the diagonal is the world's (about 2460); it is close to 1 when the target is near.
+
+| # | Input | Meaning |
+| --- | --- | --- |
+| 1–3 | Nearest apple | Where to eat |
+| 4–6 | Nearest fox | Main threat |
+| 7–9 | Second-nearest fox | Secondary threat |
+| 10–12 | Nearest point on the fence | Avoid being cornered |
+| 13–15 | Nearest other critter, any species | Use or avoid the group |
+| 16 | Energy / species maximum | How hungry I am |
+
+The "nearest other critter" sensor lets the critters evolve a group strategy if one pays off. Foxes chase the nearest critter, so a critter with others between it and the fox is safer. Biologists call this the **selfish herd** (Hamilton, 1971). It may or may not emerge; the environment allows it but does not require it.
+
+### 5.2 Architecture
+
+A fully connected multilayer perceptron with fixed topology, the same for every species:
+
+```
+16 inputs → 16 hidden (tanh) → 2 outputs (tanh)
+```
+
+| Layer | Weights | Biases |
+| --- | --- | --- |
+| Input → hidden | 16 × 16 = 256 | 16 |
+| Hidden → output | 16 × 2 = 32 | 2 |
+| **Total genome** | | **306 genes** |
+
+The hidden layer size is configurable. 16 keeps the diagram readable on a slide.
+
+### 5.3 Outputs (2)
+
+| # | Output | Mapping |
+| --- | --- | --- |
+| 1 | Turn | `tanh` in [-1, 1] × max turn rate |
+| 2 | Throttle | `(tanh + 1) / 2` in [0, 1] × the species' speed |
+
+### 5.4 Batched evaluation
+
+All 120 brains think in one numpy call, whatever their species. Weights are stacked into arrays of shape `(critters, inputs, hidden)` and `(critters, hidden, outputs)`, and the forward pass is a batched matrix multiply (`np.einsum` or `np.matmul`).
+
+## 6. Evolution (genetic algorithm)
+
+Each species evolves on its own. The steps below run once per species per generation, on that species' 40 genomes only.
+
+### 6.1 Fitness
+
+```
+fitness = ticks alive        (averaged over the rounds of the generation)
+```
+
+Death order sets the ranking. Critters still alive when the round ends share the maximum; ties are broken at random.
+
+### 6.2 Generation step
+
+| Step | Rule | Default |
+| --- | --- | --- |
+| Rank | Sort the species by fitness | |
+| Elitism | Copy the top E genomes unchanged into the next generation | E = 2 |
+| Parent pool | The top K genomes may reproduce | K = 8 (20%) |
+| Pairing | Pick two distinct parents from the pool, uniformly at random | |
+| Crossover | Uniform: each gene comes from parent A or B with probability 0.5 | |
+| Mutation | Each gene, with probability p, gets Gaussian noise N(0, σ) | p = 0.1, σ = 0.2 |
+| Refill | Repeat pairing until the species has 40 genomes again | |
+
+The two elites keep the original idea of "the two last survivors are the best": they play the next round unchanged, while the parent pool keeps genetic diversity. Elites must earn their place again every round, so an elite that was only lucky drops out.
+
+### 6.3 Initialization
+
+Generation 0 genomes are drawn from N(0, 0.5). The exact scheme is a design decision in the OpenSpec change that builds the brain.
+
+## 7. Training and artifacts
+
+- `farm train` runs N generations headless (no window) and prints one line of stats per species per generation.
+- Each round uses a seed derived from the run seed, the generation number and the round number.
+- Run directory layout (`runs/` is git-ignored):
+
+```
+runs/<timestamp>_<name>/
+  config.json               # every parameter used, for reproducibility
+  metrics.csv               # one row per generation per species
+  generations/gen_0000.npz  # genomes per species, fitness, round seeds
+  best.npz                  # final elites of each species: "the ideal weights"
+```
+
+- `metrics.csv` columns: generation, species, best/mean/median fitness, mean apples eaten, deaths by fox, deaths by starvation, round length in ticks.
+- Every generation is saved in full (120 × 306 float32 ≈ 150 KB), so any generation can be replayed later.
+
+## 8. Visualization
+
+### 8.1 Assets
+
+| File in `assets/` | Use |
+| --- | --- |
+| `grass.png` | Ground |
+| `floor_plants.png`, `plants.png` | Decoration layer over the ground, placed at random from a fixed seed so every video shows the same farm. Decoration only, with no effect on the simulation. |
+| `tiles_center.png` | Stone courtyard in the center, where critters spawn |
+| `floor_wall_damaged.png` | Fence, straight segment, rotated per side so the wall faces the inside |
+| `floor_wall_edge.png` | Not used: the corners of the fence are openings |
+| `bird.png`, `rabbit.png`, `mouse.png` | Critter sprites, one per species |
+| `fox.png` | Fox sprite |
+| `Glossy Red Apple Icon.png` | Apple (renamed to `apple.png` in S1) |
+
+The animal sprites are 284 px source images. They are scaled down once at load time to the body sizes above: critters are drawn 28 px wide, foxes 40 px. At these sizes the species stay easy to tell apart (yellow bird, dark gray rabbit, light gray mouse with pink ears, orange fox).
+
+### 8.2 Window and video
+
+- The world is always 2150 × 1200. The watch window scales the frame to fit the screen (a 1200 px tall window does not fit most laptop screens); `--scale` overrides the scale. On a screen wide enough, such as an ultrawide monitor, the watch window adds a side panel with the HUD and the brain view.
+- Recorded videos are 1920 × 1080 (16:9, for slides): the field scaled to the full width (1920 × 1072, with thin bars above and below), and the brain view drawn as a semi-transparent overlay in a corner.
+
+### 8.3 What is drawn
+
+- **Energy gauge**: a small semi-transparent bar above each critter, showing energy as a fraction of its species' maximum, colored from green (full) to red (starving). Toggle with `g`.
+- **HUD**: generation, tick, critters alive per species, apples on the field, deaths by cause.
+- **Sensor lines**: one highlighted critter (by default the top elite of a species; a key cycles the species), with lines to its nearest apple, foxes, fence point and neighbor.
+- **Brain view**: the highlighted critter's network, with node colors showing live activations; in the side panel of the watch window when there is room, as an overlay in a corner otherwise and in videos.
+
+### 8.4 Commands
+
+- **Watch**: `farm watch --run <dir> --gen <n>` replays one round of that generation in real time. `--best` loads `best.npz`.
+- **Record**: `farm record` renders a round off-screen and pipes frames to ffmpeg to produce an H.264 `.mp4`. It can render a list of milestone generations (default: 0, 10, 50, final) and an optional 2 × 2 grid video comparing them side by side.
+- **Charts**: `farm plot` turns `metrics.csv` into charts for the slides, per species: fitness (best/mean/median), deaths by cause, and apples eaten per generation.
+
+## 9. Presentation
+
+- Format: reveal.js, stored in `presentation/` in this repo, with reveal.js vendored so it works offline. Videos and charts play inline.
+- Language: English.
+- Audience: software engineers. Equations, numpy snippets and diagrams are welcome.
+- Outline:
+  1. Teaser: final-generation video.
+  2. RL in one slide: agent, environment, observation, action, reward, policy.
+  3. Two ways to learn a policy: gradients (Q-learning, PPO) vs. evolution. Why this POC uses evolution.
+  4. The farm: rules for apples, energy, foxes, round end.
+  5. Three species, three bodies: the trade-off table.
+  6. No instructions: we choose only the senses and the fitness. "We never told them to eat."
+  7. The critter's senses: the 16 inputs.
+  8. The brain: 16 → 16 → 2 diagram, forward-pass equations, batched numpy code.
+  9. The genome: weights flattened into a 306-gene vector.
+  10. The generation loop: evaluate, rank, select, cross over, mutate, once per species.
+  11. Selection, crossover and mutation, one illustrated slide each.
+  12. Evolution in video: generation 0, 10, 50, final (and the 2 × 2 grid).
+  13. Charts: fitness curves and causes of death, per species.
+  14. What each species learned, and whether a selfish herd emerged.
+  15. Limits and next steps: NEAT, co-evolving foxes, comparing with PPO, the same brain in another game.
+
+## 10. Tech stack and constraints
+
+- Python 3.12, pinned with `uv` (the system Python is 3.15, which pygame may not support yet).
+- `numpy` for the simulation and the networks; `pygame-ce` for rendering; `matplotlib` for charts; `ffmpeg` (already installed) for video encoding.
+- No machine-learning framework (PyTorch, TensorFlow). Neuroevolution uses no gradients, so autograd, optimizers and GPU support would go unused. The brain and the genetic algorithm are plain numpy, so the code reads like the equations on the slides.
+- `pytest` for tests, `ruff` for lint and format.
+- Package layout: `src/farm/`, with a `farm` command-line entry point.
+- The simulation core never imports pygame. Rendering only reads the simulation state.
+- The brain and the genetic algorithm never import the farm. The farm is one **environment**: it runs a round, calls the batched forward pass every tick, and returns the fitness of each individual. A different game would be a different environment, with the same brain and genetic algorithm.
+- All code, comments and documentation are in English.
+
+## 11. Success criteria
+
+- S1 (learning): on 10 fixed evaluation seeds, the final generation's mean lifetime is at least 3× that of generation 0, **for every species**.
+- S2 (visible behavior): in the final-generation video, a viewer can see critters steer toward apples and turn away from approaching foxes.
+- S3 (speed): one round runs headless in 3 s or less on an Apple Silicon laptop, so 300 generations of one round take 15 minutes or less.
+- S4 (reproducibility): replaying a saved generation with its saved seeds reproduces the training results, tick for tick.
+- S5 (deliverables): the repo contains the trained `best.npz`, the milestone videos, the charts, and the reveal.js presentation.
+
+## 12. Risks and mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| Balance is off: foxes catch everyone, or nobody | All parameters live in config; S6 is a dedicated tuning slice. |
+| One species dominates, or another always dies first | Species trade-offs are tuned in S6; each species is ranked only against itself, so a weak species still evolves. |
+| Lucky spawns reward bad brains | Central spawn, foxes from the corners after a grace period, top-K parent pool, elites re-tested every round, optional multiple rounds per generation. |
+| Rounds never end once critters get good | Tick cap of 2700. |
+| Critters merge into one body | Soft collision and the nearest-critter sensor. |
+| Foxes merge into one pack | Fox soft collision; S6 can make each fox pick a different target if needed. |
+| Training is too slow in pure Python | Fully vectorized numpy tick, no per-critter Python loops; profile in S4. |
+
+## 13. Open questions
+
+- Should difficulty grow over generations (for example, more foxes every 50 generations)? Default: no, fixed difficulty.
+- Should foxes have a turn-rate limit, which makes dodging possible at close range? Default: no; revisit in S6 if critters cannot learn to escape.
+- How many rounds per generation? Default: 1; S6 decides by looking at how noisy the fitness curves are.

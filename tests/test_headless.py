@@ -1,0 +1,25 @@
+import subprocess
+import sys
+
+SCRIPT = """
+import sys
+import farm.sim
+from farm.config import FarmConfig
+from farm.sim.world import World
+
+world = World(FarmConfig(), seed=1)
+for _ in range(100):
+    world.step()
+loaded = sorted(name for name in sys.modules if name.startswith("pygame"))
+assert not loaded, f"pygame was imported: {loaded}"
+print("ok", world.tick)
+"""
+
+
+def test_simulating_without_pygame():
+    # A fresh interpreter: this test process may already have imported pygame.
+    result = subprocess.run(
+        [sys.executable, "-c", SCRIPT], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok 100"

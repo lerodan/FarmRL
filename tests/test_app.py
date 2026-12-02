@@ -1,0 +1,89 @@
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from farm.app import SCREEN_RESERVE, fit_scale
+
+FARM = str(Path(sys.executable).parent / "farm")
+
+
+def run_farm(*args: str, env: dict | None = None, timeout: float = 60, dummy: bool = True):
+    full_env = {k: v for k, v in os.environ.items() if k != "SDL_VIDEODRIVER"}
+    if dummy:
+        full_env["SDL_VIDEODRIVER"] = "dummy"
+    full_env.update(env or {})
+    return subprocess.run(
+        [FARM, *args], capture_output=True, text=True, timeout=timeout, env=full_env
+    )
+
+
+# --- 5.1 window fitting ---
+
+
+def test_large_desktop_shows_full_size():
+    scale = fit_scale(5120, 1440, 2150, 1200)
+    assert (round(2150 * scale), round(1200 * scale)) == (2150, 1200)
+
+
+def test_laptop_desktop_fits_with_room_left():
+    scale = fit_scale(1512, 982, 2150, 1200)
+    w, h = round(2150 * scale), round(1200 * scale)
+    assert w <= 1512
+    assert h <= 982 * (1 - SCREEN_RESERVE)
+    assert w / h == pytest.approx(2150 / 1200, abs=0.01)
+
+
+def test_scale_never_exceeds_one():
+    assert fit_scale(10000, 10000, 2150, 1200) == 1.0
+
+
+# --- 5.2 snapshot ---
+
+
+def test_writing_a_snapshot(tmp_path):
+    out = tmp_path / "frame.png"
+    # No dummy driver from the test: snapshot must avoid opening a window by itself.
+    result = run_farm("snapshot", "--empty", "--ticks", "180", "--out", str(out), dummy=False)
+
+    assert result.returncode == 0, result.stderr
+    assert out.is_file()
+    with out.open("rb") as file:
+        header = file.read(24)
+    assert header[:8] == b"\x89PNG\r\n\x1a\n"
+    width = int.from_bytes(header[16:20], "big")
+    height = int.from_bytes(header[20:24], "big")
+    assert (width, height) == (2150, 1200)
+
+
+# --- 5.3 command line ---
+
+
+def test_help_lists_the_subcommands():
+    result = run_farm("--help")
+    assert result.returncode == 0
+    assert "watch" in result.stdout
+    assert "snapshot" in result.stdout
+
+
+def test_watch_without_a_mode_is_a_usage_error():
+    result = run_farm("watch")
+    assert result.returncode != 0
+    assert "--empty" in result.stderr
+
+
+@pytest.mark.parametrize("command", [["watch", "--empty"], ["snapshot", "--empty", "--out", "x"]])
+def test_missing_apple_asset_is_named(tmp_path, command):
+    from farm.render.assets import REQUIRED_FILES, assets_dir
+
+    for filename in REQUIRED_FILES.values():
+        if filename != "apple.png":
+            shutil.copy(assets_dir() / filename, tmp_path / filename)
+
+    result = run_farm(*command, env={"FARM_ASSETS_DIR": str(tmp_path)}, timeout=30)
+
+    assert result.returncode != 0
+    assert "apple.png" in result.stderr
