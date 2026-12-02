@@ -3,10 +3,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
-from farm.app import SCREEN_RESERVE, fit_scale
+from farm.app import SCREEN_RESERVE, fit_scale, handle_events
+from farm.config import FarmConfig
 
 FARM = str(Path(sys.executable).parent / "farm")
 
@@ -51,12 +54,7 @@ def test_writing_a_snapshot(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert out.is_file()
-    with out.open("rb") as file:
-        header = file.read(24)
-    assert header[:8] == b"\x89PNG\r\n\x1a\n"
-    width = int.from_bytes(header[16:20], "big")
-    height = int.from_bytes(header[20:24], "big")
-    assert (width, height) == (2150, 1200)
+    assert png_size(out) == (2150, 1200)
 
 
 # --- 5.3 command line ---
@@ -73,17 +71,95 @@ def test_watch_without_a_mode_is_a_usage_error():
     result = run_farm("watch")
     assert result.returncode != 0
     assert "--empty" in result.stderr
+    assert "--random" in result.stderr
 
 
-@pytest.mark.parametrize("command", [["watch", "--empty"], ["snapshot", "--empty", "--out", "x"]])
-def test_missing_apple_asset_is_named(tmp_path, command):
-    from farm.render.assets import REQUIRED_FILES, assets_dir
+@pytest.mark.parametrize(
+    ("command", "missing"),
+    [
+        (["watch", "--empty"], "apple.png"),
+        (["snapshot", "--empty", "--out", "x"], "apple.png"),
+        (["watch", "--random"], "mouse.png"),
+    ],
+)
+def test_missing_asset_is_named(tmp_path, command, missing):
+    from farm.render.assets import assets_dir, required_files
 
-    for filename in REQUIRED_FILES.values():
-        if filename != "apple.png":
+    for filename in required_files(FarmConfig()):
+        if filename != missing:
             shutil.copy(assets_dir() / filename, tmp_path / filename)
 
     result = run_farm(*command, env={"FARM_ASSETS_DIR": str(tmp_path)}, timeout=30)
 
     assert result.returncode != 0
-    assert "apple.png" in result.stderr
+    assert missing in result.stderr
+
+
+# --- 5.1 random critters ---
+
+
+def png_size(path: Path) -> tuple[int, int]:
+    with path.open("rb") as file:
+        header = file.read(24)
+    assert header[:8] == b"\x89PNG\r\n\x1a\n"
+    return int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+
+
+def test_snapshot_with_critters(tmp_path):
+    out = tmp_path / "frame.png"
+    result = run_farm("snapshot", "--random", "--ticks", "90", "--out", str(out), dummy=False)
+
+    assert result.returncode == 0, result.stderr
+    assert png_size(out) == (2150, 1200)
+
+
+def test_same_seed_same_critters(tmp_path, pygame_display):
+    outs = [tmp_path / f"frame_{k}.png" for k in range(3)]
+    for out, seed in zip(outs, ("4", "4", "5"), strict=True):
+        args = ("snapshot", "--random", "--seed", seed, "--ticks", "60", "--out", str(out))
+        result = run_farm(*args)
+        assert result.returncode == 0, result.stderr
+
+    images = [pixels(pygame_display.image.load(out)) for out in outs]
+    assert np.array_equal(images[0], images[1])
+    assert not np.array_equal(images[0], images[2])
+
+
+# --- 5.2 keys in the watch window ---
+
+
+def post_key(pygame, key) -> None:
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode="", scancode=0))
+
+
+def test_g_toggles_the_gauges(pygame_display):
+    pygame = pygame_display
+    pygame.event.clear()
+    view = SimpleNamespace(show_gauges=True)
+
+    post_key(pygame, pygame.K_g)
+    assert handle_events(pygame, view) is False
+    assert view.show_gauges is False
+
+    post_key(pygame, pygame.K_g)
+    assert handle_events(pygame, view) is False
+    assert view.show_gauges is True
+
+
+def test_esc_and_closing_quit(pygame_display):
+    pygame = pygame_display
+    pygame.event.clear()
+    view = SimpleNamespace(show_gauges=True)
+
+    post_key(pygame, pygame.K_ESCAPE)
+    assert handle_events(pygame, view) is True
+
+    pygame.event.post(pygame.event.Event(pygame.QUIT))
+    assert handle_events(pygame, view) is True
+    assert handle_events(pygame, view) is False  # nothing pending
+
+
+def pixels(surface) -> np.ndarray:
+    import pygame
+
+    return pygame.surfarray.array3d(surface).copy()

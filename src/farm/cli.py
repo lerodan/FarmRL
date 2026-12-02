@@ -20,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="window scale factor (default: fit the screen, at most 1.0)",
     )
+    watch.epilog = "keys: g shows or hides the energy gauges; Esc quits"
 
     snapshot = commands.add_parser(
         "snapshot", help="write one rendered frame to a PNG file, without opening a window"
@@ -40,11 +41,12 @@ def main(argv: list[str] | None = None) -> int:
     from farm import app
     from farm.render.assets import MissingAssetError
 
+    mode = "random" if args.random else "empty"
     try:
         if args.command == "watch":
-            app.watch_empty(config, seed=args.seed, scale=args.scale)
+            app.watch(config, mode, seed=args.seed, scale=args.scale)
         elif args.command == "snapshot":
-            app.snapshot_empty(config, seed=args.seed, ticks=args.ticks, out=args.out)
+            app.snapshot(config, mode, seed=args.seed, ticks=args.ticks, out=args.out)
             print(f"wrote {args.out}")
     except MissingAssetError as error:
         print(f"farm: error: {error}", file=sys.stderr)
@@ -55,10 +57,17 @@ def main(argv: list[str] | None = None) -> int:
 def _add_mode(parser: argparse.ArgumentParser) -> None:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--empty", action="store_true", help="the farm with apples only")
+    mode.add_argument(
+        "--random",
+        action="store_true",
+        help="critters of every species, with random generation-0 brains drawn from the seed",
+    )
 
 
 def _add_seed(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--seed", type=int, default=0, help="round seed (default: 0)")
+    parser.add_argument(
+        "--seed", type=int, default=0, help="round seed, and brain seed with --random (default: 0)"
+    )
 
 
 def _positive_float(text: str) -> float:

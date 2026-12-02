@@ -1,8 +1,11 @@
 """Draw one full-resolution frame of the world.
 
 The window, snapshots and (in S8) the video recorder all use this, so they show the
-same pixels.
+same pixels. Layers, bottom to top: background, apples, critters with their heading
+markers, energy gauges, HUD.
 """
+
+from collections.abc import Sequence
 
 import numpy as np
 import pygame
@@ -10,6 +13,7 @@ import pygame
 from farm.config import FarmConfig
 from farm.render.assets import Assets
 from farm.render.background import render_background
+from farm.sim.critters import Critters
 from farm.sim.layout import FarmLayout
 from farm.sim.world import World
 
@@ -19,9 +23,47 @@ HUD_PADDING = 6
 HUD_BACKGROUND = (20, 20, 20, 170)
 HUD_TEXT_COLOR = (245, 245, 245)
 
+MARKER_COLOR = (35, 35, 35)
+MARKER_REACH = 5
+"""How far the heading marker's tip sticks out past the body edge."""
+MARKER_DEPTH = 7
+MARKER_HALF_WIDTH = 4
 
-def hud_text(tick: int, seconds: float, apple_count: int, apple_cap: int) -> str:
-    return f"tick {tick} · {seconds:.1f} s · apples {apple_count}/{apple_cap}"
+GAUGE_WIDTH = 24
+GAUGE_HEIGHT = 4
+GAUGE_GAP = 3
+"""Space between the top of the body and the bottom of the gauge."""
+GAUGE_BACKGROUND = (20, 20, 20, 150)
+GAUGE_ALPHA = 230
+GAUGE_EMPTY = (215, 48, 39)
+GAUGE_HALF = (250, 200, 50)
+GAUGE_FULL = (40, 170, 70)
+
+
+def hud_text(
+    tick: int,
+    seconds: float,
+    apple_count: int,
+    apple_cap: int,
+    alive: Sequence[tuple[str, int]] = (),
+) -> str:
+    """The HUD line; `alive` lists (species, critters alive) when the world has critters."""
+    text = f"tick {tick} · {seconds:.1f} s · apples {apple_count}/{apple_cap}"
+    return "".join([text, *(f" · {name} {count}" for name, count in alive)])
+
+
+def gauge_color(fraction: float) -> tuple[int, int, int]:
+    """Red when empty, yellow at half, green when full."""
+    f = min(max(fraction, 0.0), 1.0)
+    low, high, t = (
+        (GAUGE_EMPTY, GAUGE_HALF, 2 * f) if f < 0.5 else (GAUGE_HALF, GAUGE_FULL, 2 * f - 1)
+    )
+    return tuple(round(a + (b - a) * t) for a, b in zip(low, high, strict=True))
+
+
+def gauge_fill(fraction: float) -> int:
+    """Width in pixels of the filled part of a gauge."""
+    return round(GAUGE_WIDTH * min(max(fraction, 0.0), 1.0))
 
 
 class FrameRenderer:
@@ -31,15 +73,26 @@ class FrameRenderer:
         if not pygame.font.get_init():
             pygame.font.init()
         self.assets = assets
+        self.radius = config.critters.radius
         self.background = render_background(layout, assets, config.render)
         self.frame = self.background.copy()
         self.font = pygame.font.Font(None, config.render.hud_font_size)
+        self.show_gauges = True
+        """Whether energy gauges are drawn above the critters."""
 
     def render(self, world: World) -> pygame.Surface:
         """Draw the world at its current tick. The returned surface is reused by the next call."""
         self.frame.blit(self.background, (0, 0))
         draw_apples(self.frame, world.apple_positions(), self.assets.apple)
-        text = hud_text(world.tick, world.seconds, world.apple_count, world.config.apples.max_count)
+        alive = ()
+        if world.critters is not None:
+            draw_critters(self.frame, world.critters, self.assets.critters)
+            if self.show_gauges:
+                draw_gauges(self.frame, world.critters)
+            alive = world.critters.alive_by_species()
+        text = hud_text(
+            world.tick, world.seconds, world.apple_count, world.config.apples.max_count, alive
+        )
         draw_hud(self.frame, self.font, text)
         return self.frame
 
@@ -51,6 +104,58 @@ def draw_apples(
     rects = [sprite.get_rect(center=(round(x), round(y))) for x, y in positions]
     surface.blits([(sprite, rect) for rect in rects], doreturn=False)
     return rects
+
+
+def draw_critters(
+    surface: pygame.Surface, critters: Critters, sprites: Sequence[pygame.Surface]
+) -> list[tuple[int, pygame.Rect]]:
+    """Draw each living critter upright with a heading marker; return (species, rect) pairs.
+
+    The sprites are front-facing faces, so they are never rotated; the marker on the edge of
+    the body shows where the critter is heading.
+    """
+    rows = np.flatnonzero(critters.alive)
+    drawn = []
+    for k in rows:
+        x, y = critters.pos[k]
+        species = int(critters.species[k])
+        sprite = sprites[species]
+        rect = sprite.get_rect(center=(round(x), round(y)))
+        surface.blit(sprite, rect)
+        drawn.append((species, rect))
+        _draw_marker(surface, x, y, critters.heading[k], critters.radius)
+    return drawn
+
+
+def _draw_marker(surface: pygame.Surface, x: float, y: float, heading: float, radius: float):
+    ux, uy = np.cos(heading), np.sin(heading)
+    tip = radius + MARKER_REACH
+    base = tip - MARKER_DEPTH
+    points = [
+        (x + ux * tip, y + uy * tip),
+        (x + ux * base - uy * MARKER_HALF_WIDTH, y + uy * base + ux * MARKER_HALF_WIDTH),
+        (x + ux * base + uy * MARKER_HALF_WIDTH, y + uy * base - ux * MARKER_HALF_WIDTH),
+    ]
+    pygame.draw.polygon(surface, MARKER_COLOR, points)
+
+
+def gauge_rect(x: float, y: float, radius: float) -> pygame.Rect:
+    """Where the gauge of a critter centered at (x, y) is drawn."""
+    rect = pygame.Rect(0, 0, GAUGE_WIDTH, GAUGE_HEIGHT)
+    rect.midbottom = (round(x), round(y - radius - GAUGE_GAP))
+    return rect
+
+
+def draw_gauges(surface: pygame.Surface, critters: Critters) -> None:
+    """A small translucent energy bar above each living critter."""
+    bar = pygame.Surface((GAUGE_WIDTH, GAUGE_HEIGHT), pygame.SRCALPHA)
+    fractions = critters.energy_fraction
+    for k in np.flatnonzero(critters.alive):
+        fraction = float(fractions[k])
+        bar.fill(GAUGE_BACKGROUND)
+        bar.fill((*gauge_color(fraction), GAUGE_ALPHA), (0, 0, gauge_fill(fraction), GAUGE_HEIGHT))
+        x, y = critters.pos[k]
+        surface.blit(bar, gauge_rect(x, y, critters.radius))
 
 
 def draw_hud(surface: pygame.Surface, font: pygame.font.Font, text: str) -> None:

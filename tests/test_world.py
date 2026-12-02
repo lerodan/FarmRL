@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from farm.config import AppleConfig, FarmConfig
+from farm.sim.critters import random_population
 from farm.sim.world import World
 
 
@@ -133,3 +134,32 @@ def test_overriding_the_apple_cap():
         world.step()
         assert world.apple_count <= 10
     assert world.apple_count == 10
+
+
+def same_critters(a: World, b: World) -> bool:
+    ca, cb = a.critters, b.critters
+    return all(
+        np.array_equal(getattr(ca, name), getattr(cb, name))
+        for name in (
+            "pos",
+            "heading",
+            "energy",
+            "alive",
+            "apples_eaten",
+            "death_tick",
+            "death_cause",
+        )
+    )
+
+
+def test_same_seed_same_round_with_critters():
+    config = FarmConfig()
+    genomes = random_population(config, 0)
+    a, b = World(config, seed=42, genomes=genomes), World(config, seed=42, genomes=genomes)
+    for _ in range(300):
+        a.step()
+        b.step()
+        assert same_state(a, b)
+        assert same_critters(a, b)
+    assert a.critters.apples_eaten.sum() > 0, "the round should include some eating"
+    assert not a.critters.alive.all(), "the round should include some deaths"

@@ -1,0 +1,193 @@
+import math
+
+import numpy as np
+import pytest
+
+from farm.config import FarmConfig
+from farm.sim.critters import random_population
+from farm.sim.layout import Rect
+from farm.sim.senses import (
+    APPLE,
+    ENERGY,
+    FENCE,
+    FOX_1,
+    FOX_2,
+    INPUT_NAMES,
+    NEIGHBOR,
+    SENSOR_COUNT,
+    sense,
+)
+from farm.sim.world import World
+
+D = math.hypot(2150, 1200)
+INTERIOR = Rect(50, 50, 2100, 1150)
+EAST, SOUTH = 0.0, math.pi / 2
+
+
+def inputs(critters, apples=(), foxes=(), alive=None, energy=None) -> np.ndarray:
+    """Sense hand-placed critters, given as (x, y, heading) tuples."""
+    critters = np.array(critters, dtype=float)
+    n = len(critters)
+    return sense(
+        critters[:, :2],
+        critters[:, 2],
+        np.ones(n, dtype=bool) if alive is None else np.array(alive),
+        np.ones(n) if energy is None else np.array(energy, dtype=float),
+        np.array(apples, dtype=float).reshape(-1, 2),
+        np.array(foxes, dtype=float).reshape(-1, 2),
+        INTERIOR,
+        D,
+    )
+
+
+def approx(*values):
+    return pytest.approx(values, abs=1e-6)
+
+
+# --- sixteen inputs in a fixed order ---
+
+
+def test_input_vector():
+    config = FarmConfig()
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    x = world.sense()
+    assert x.shape == (120, SENSOR_COUNT) == (120, 16)
+    assert x.dtype == np.float32
+    assert len(INPUT_NAMES) == 16
+    assert INPUT_NAMES[ENERGY] == "energy"
+    assert [INPUT_NAMES[s.start] for s in (APPLE, FOX_1, FOX_2, FENCE, NEIGHBOR)] == [
+        "apple sin",
+        "fox 1 sin",
+        "fox 2 sin",
+        "fence sin",
+        "critter sin",
+    ]
+
+
+# --- egocentric target encoding ---
+
+
+def test_apple_straight_ahead():
+    x = inputs([(1000, 600, EAST)], apples=[(1100, 600)])
+    assert x[0, APPLE] == approx(0, 1, 1 - 100 / D)
+
+
+def test_apple_to_the_left():
+    x = inputs([(1000, 600, EAST)], apples=[(1000, 500)])
+    assert x[0, APPLE] == approx(-1, 0, 1 - 100 / D)
+
+
+def test_apple_to_the_right():
+    x = inputs([(1000, 600, EAST)], apples=[(1000, 700)])
+    assert x[0, APPLE] == approx(1, 0, 1 - 100 / D)
+
+
+def test_apple_behind():
+    x = inputs([(1000, 600, EAST)], apples=[(900, 600)])
+    assert x[0, APPLE] == approx(0, -1, 1 - 100 / D)
+
+
+def test_same_view_anywhere_on_the_farm():
+    x = inputs([(300, 300, SOUTH)], apples=[(300, 400)])
+    assert x[0, APPLE] == approx(0, 1, 1 - 100 / D)
+
+
+# --- absent targets ---
+
+
+def test_no_apples_on_the_field():
+    x = inputs([(1000, 600, EAST)], apples=[])
+    assert x[0, APPLE] == approx(0, 0, 0)
+
+
+def test_last_critter_alive():
+    x = inputs([(1000, 600, EAST), (1050, 600, EAST)], alive=[True, False])
+    assert x[0, NEIGHBOR] == approx(0, 0, 0)
+    alone = inputs([(1000, 600, EAST)])
+    assert alone[0, NEIGHBOR] == approx(0, 0, 0)
+
+
+# --- nearest apple ---
+
+
+def test_nearest_of_two_apples():
+    x = inputs([(1000, 600, EAST)], apples=[(1000, 400), (1050, 600)])
+    assert x[0, APPLE] == approx(0, 1, 1 - 50 / D)
+
+
+# --- fox inputs ---
+
+
+def test_farm_without_foxes():
+    config = FarmConfig()
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    assert not world.sense()[:, 3:9].any()
+
+
+def test_two_nearest_foxes():
+    # Foxes arrive in S3; the sensors already pick the two nearest.
+    x = inputs([(1000, 600, EAST)], foxes=[(1000, 900), (1100, 600), (1000, 400)])
+    assert x[0, FOX_1] == approx(0, 1, 1 - 100 / D)
+    assert x[0, FOX_2] == approx(-1, 0, 1 - 200 / D)
+
+
+def test_one_fox_leaves_the_second_sensor_empty():
+    x = inputs([(1000, 600, EAST)], foxes=[(1100, 600)])
+    assert x[0, FOX_1] == approx(0, 1, 1 - 100 / D)
+    assert x[0, FOX_2] == approx(0, 0, 0)
+
+
+# --- nearest point on the fence ---
+
+
+def test_near_the_left_fence():
+    x = inputs([(100, 600, EAST)])
+    assert x[0, FENCE] == approx(0, -1, 1 - 50 / D)
+
+
+def test_near_the_top_fence():
+    x = inputs([(1000, 80, EAST)])
+    assert x[0, FENCE] == approx(-1, 0, 1 - 30 / D)
+
+
+def test_near_the_right_and_bottom_fence():
+    right = inputs([(2060, 600, EAST)])
+    assert right[0, FENCE] == approx(0, 1, 1 - 40 / D)
+    bottom = inputs([(1000, 1130, EAST)])
+    assert bottom[0, FENCE] == approx(1, 0, 1 - 20 / D)
+
+
+# --- nearest other critter ---
+
+
+def test_nearest_neighbor_of_another_species():
+    # Rows: a bird, a mouse, another bird. Species do not matter to the sensor.
+    x = inputs([(1000, 600, EAST), (1040, 600, EAST), (1000, 700, EAST)])
+    assert x[0, NEIGHBOR] == approx(0, 1, 1 - 40 / D)
+
+
+def test_dead_critters_are_not_sensed():
+    x = inputs([(1000, 600, EAST), (1030, 600, EAST), (1000, 680, EAST)], alive=[True, False, True])
+    assert x[0, NEIGHBOR] == approx(1, 0, 1 - 80 / D)
+
+
+def test_rows_of_dead_critters_are_zero():
+    x = inputs([(1000, 600, EAST), (1100, 600, EAST)], apples=[(900, 600)], alive=[True, False])
+    assert not x[1].any()
+
+
+# --- energy input ---
+
+
+def test_full_reserve():
+    config = FarmConfig()
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    assert np.all(world.sense()[:, ENERGY] == 1)
+
+
+def test_partly_empty():
+    config = FarmConfig()
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    rabbit = 40  # rows 40..79 are rabbits
+    world.critters.energy[rabbit] = 5 * 30  # 5 s of a 20 s maximum
+    assert world.sense()[rabbit, ENERGY] == pytest.approx(0.25)

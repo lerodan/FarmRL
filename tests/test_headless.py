@@ -5,9 +5,12 @@ SCRIPT = """
 import sys
 import farm.sim
 from farm.config import FarmConfig
+from farm.sim.critters import random_population
 from farm.sim.world import World
 
-world = World(FarmConfig(), seed=1)
+config = FarmConfig()
+world = World(config, seed=1, genomes=random_population(config, 1))
+assert world.critters.count == 120
 for _ in range(100):
     world.step()
 loaded = sorted(name for name in sys.modules if name.startswith("pygame"))

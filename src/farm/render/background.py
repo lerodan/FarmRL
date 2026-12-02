@@ -16,11 +16,26 @@ PAPER = (255, 255, 255)
 """Color under the tiles. The sketch tiles fade to transparent at their edges, so this
 shows through as light grid lines, as in the original art."""
 
+OPAQUE_MASKS = (0xFF0000, 0x00FF00, 0x0000FF, 0)
+"""32-bit RGB with no alpha channel."""
+
+
+def opaque_surface(size: tuple[int, int]) -> pygame.Surface:
+    """A surface with no alpha channel, whatever the display's pixel format.
+
+    On macOS the window surface has an alpha channel, and a plain `Surface().convert()`
+    inherits it. Blitting a sprite with per-pixel alpha onto such a surface overwrites the
+    destination's alpha with the sprite's, so most of the frame turned transparent: the
+    window showed black and every moving sprite left a trail. With no alpha channel, sprites
+    blend normally, and copying the frame to the window fills alpha with fully opaque.
+    """
+    return pygame.Surface(size, 0, 32, OPAQUE_MASKS)
+
 
 def render_background(layout: FarmLayout, assets: Assets, render: RenderConfig) -> pygame.Surface:
     rows, cols = layout.grid.shape
     size = layout.tile_size
-    surface = pygame.Surface((cols * size, rows * size)).convert()
+    surface = opaque_surface((cols * size, rows * size))
     surface.fill(PAPER)
 
     # Draw every random choice up front, for every tile, so the result depends only on

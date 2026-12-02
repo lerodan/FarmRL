@@ -10,7 +10,10 @@ from pathlib import Path
 
 import pygame
 
-# Logical name -> file in the assets directory.
+from farm.config import FarmConfig
+
+# Logical name -> file in the assets directory. Critter sprites come from the species
+# configuration; see `required_files`.
 REQUIRED_FILES = {
     "grass": "grass.png",
     "floor_plants": "floor_plants.png",
@@ -40,6 +43,13 @@ class Assets:
     fence: pygame.Surface
     """Straight fence segment; its wall band runs along the tile's top edge."""
     apple: pygame.Surface
+    critters: tuple[pygame.Surface, ...]
+    """One sprite per species, in the order of the configuration, fitted to the body size."""
+
+
+def required_files(config: FarmConfig) -> list[str]:
+    """Every file the renderer needs: tiles, the apple, and each species' sprite."""
+    return [*REQUIRED_FILES.values(), *(species.sprite for species in config.critters.species)]
 
 
 def assets_dir() -> Path:
@@ -50,24 +60,30 @@ def assets_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "assets"
 
 
-def check_assets(directory: Path | None = None) -> Path:
+def check_assets(config: FarmConfig, directory: Path | None = None) -> Path:
     """Fail with `MissingAssetError` naming the first required file that is missing."""
     directory = directory or assets_dir()
-    for filename in REQUIRED_FILES.values():
+    for filename in required_files(config):
         path = directory / filename
         if not path.is_file():
             raise MissingAssetError(f"missing asset file: {_display_path(path)}")
     return directory
 
 
-def load_assets(tile_size: int, apple_radius: float, directory: Path | None = None) -> Assets:
-    directory = check_assets(directory)
+def load_assets(config: FarmConfig, directory: Path | None = None) -> Assets:
+    directory = check_assets(config, directory)
+    tile_size = config.world.tile_size
+
+    def load_file(filename: str) -> pygame.Surface:
+        return pygame.image.load(directory / filename).convert_alpha()
 
     def load(name: str) -> pygame.Surface:
-        return pygame.image.load(directory / REQUIRED_FILES[name]).convert_alpha()
+        return load_file(REQUIRED_FILES[name])
 
     def tile(name: str) -> pygame.Surface:
         return pygame.transform.smoothscale(load(name), (tile_size, tile_size))
+
+    body = 2 * config.critters.radius
 
     return Assets(
         grass=tile("grass"),
@@ -75,7 +91,8 @@ def load_assets(tile_size: int, apple_radius: float, directory: Path | None = No
         plants=tile("plants"),
         courtyard=tile("courtyard"),
         fence=tile("fence"),
-        apple=fit_sprite(load("apple"), APPLE_SPRITE_SCALE * apple_radius),
+        apple=fit_sprite(load("apple"), APPLE_SPRITE_SCALE * config.apples.radius),
+        critters=tuple(fit_sprite(load_file(s.sprite), body) for s in config.critters.species),
     )
 
 

@@ -9,3 +9,7 @@
 
 - `docs/PRD.md`: product requirements (what the POC must do and why).
 - `docs/SLICES.md`: delivery order, as thin vertical slices. Each slice becomes one OpenSpec change (`/openspec-propose`).
+
+## OpenSpec
+
+- Whenever ('/openspec-archive') is called, you can automatically sync and commit the code

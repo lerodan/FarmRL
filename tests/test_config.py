@@ -1,6 +1,14 @@
 import pytest
 
-from farm.config import AppleConfig, ConfigError, FarmConfig, WorldConfig
+from farm.config import (
+    AppleConfig,
+    ConfigError,
+    CritterConfig,
+    FarmConfig,
+    SpeciesConfig,
+    WorldConfig,
+    spawn_grid,
+)
 
 
 def test_defaults_match_prd_section_4():
@@ -36,3 +44,55 @@ def test_config_is_immutable():
     config = FarmConfig()
     with pytest.raises(AttributeError):
         config.world.width = 800  # type: ignore[misc]
+
+
+# --- critters: three species ---
+
+
+def test_default_species():
+    critters = FarmConfig().critters
+
+    table = {
+        s.name: (s.sprite, s.speed, s.energy_per_apple_s, s.max_energy_s) for s in critters.species
+    }
+    assert table == {
+        "bird": ("bird.png", 8.0, 4.0, 10.0),
+        "rabbit": ("rabbit.png", 6.75, 8.0, 20.0),
+        "mouse": ("mouse.png", 5.75, 15.0, 35.0),
+    }
+    assert critters.names == ("bird", "rabbit", "mouse")
+    assert critters.per_species == 40
+    assert critters.count == 120
+    assert critters.radius == 14.0
+    assert critters.max_turn == 0.2
+
+
+def test_default_brain():
+    brain = FarmConfig().brain
+    assert brain.hidden == 16
+    assert brain.init_std == 0.5
+
+
+def test_species_with_zero_speed_is_rejected():
+    with pytest.raises(ConfigError, match=r"critters\.species\[rabbit\]\.speed"):
+        SpeciesConfig("rabbit", "rabbit.png", speed=0, energy_per_apple_s=8, max_energy_s=20)
+
+
+def test_duplicate_species_names_are_rejected():
+    bird = FarmConfig().critters.species[0]
+    with pytest.raises(ConfigError, match=r"critters\.species.*unique"):
+        CritterConfig(species=(bird, bird))
+
+
+# --- critters: fitting in the courtyard ---
+
+
+def test_default_spawn_grid():
+    config = FarmConfig()
+    assert config.courtyard_size == (550, 400)
+    assert spawn_grid(550, 400, 120) == (13, 10)
+
+
+def test_too_many_critters_for_the_courtyard():
+    with pytest.raises(ConfigError, match="critters do not fit in the courtyard"):
+        FarmConfig(critters=CritterConfig(per_species=400))
