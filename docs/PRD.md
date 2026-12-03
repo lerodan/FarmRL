@@ -38,6 +38,23 @@ This POC never tells a critter what to do. Two choices remain ours, and the pres
 
 Everything else (when to eat, when to flee, whether to stay with the group) is left to selection.
 
+### Terms
+
+These names mean the same thing in the docs, the code and the presentation.
+
+| Term | Meaning |
+| --- | --- |
+| Environment | The farm as the evolution loop sees it: given genomes and a round seed, it plays one round and returns the fitness of each critter. Another game would be another environment. |
+| Round | One game on the farm, from spawn to the end condition (§4.5). |
+| Genome | One critter's brain weights as a flat array of numbers (§5.2). The genetic algorithm sees only genomes. |
+| Generation | One population of genomes per species, evaluated over one or more rounds. |
+| Fitness | A critter's score: ticks alive, averaged over the rounds of its generation (§6.1). |
+| Genetic algorithm | The generation step (§6.2): from one species' genomes and their fitness, it breeds that species' next generation. It knows nothing about the farm. |
+| Evolution loop | The loop that ties them together, once per generation: play the rounds in the environment, hand the fitness to the genetic algorithm, print the stats and save the generation. `farm train` runs it. |
+| Training | Running the evolution loop. No gradients are involved: here, training means evolving. |
+| Run | One execution of `farm train`, with its seed, its configuration and its saved generations (§7). |
+| Neuroevolution | The whole approach: evolving the weights of neural networks with a genetic algorithm. |
+
 ## 4. Simulation
 
 All values in this section are **starting defaults** in a config file. Slice S6 tunes them.
@@ -186,9 +203,9 @@ The two elites keep the original idea of "the two last survivors are the best": 
 
 Generation 0 genomes are drawn from N(0, 0.5). The exact scheme is a design decision in the OpenSpec change that builds the brain.
 
-## 7. Training and artifacts
+## 7. Evolution loop (training) and artifacts
 
-- `farm train` runs N generations headless (no window) and prints one line of stats per species per generation.
+- `farm train` runs the evolution loop for N generations headless (no window) and prints one line of stats per species per generation.
 - Each round uses a seed derived from the run seed, the generation number and the round number.
 - Run directory layout (`runs/` is git-ignored):
 

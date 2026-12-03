@@ -149,19 +149,22 @@ def test_same_seed_same_genomes():
     assert not np.array_equal(a, c)
 
 
-# --- 2.4 independence from the farm ---
+# --- independence from the farm: the brain and the genetic algorithm ---
 
 SCRIPT = """
 import sys
 import numpy as np
 from farm.neuro.brain import Architecture, forward, random_genomes, unflatten
+from farm.neuro.genetic import GeneticParams, next_generation
 
 arch = Architecture(16, 16, 2)
 genomes = random_genomes(arch, 120, np.random.default_rng(0))
 out = forward(unflatten(arch, genomes), np.zeros((120, 16)))
-forbidden = ("farm.sim", "farm.config", "farm.render", "pygame")
+bred = next_generation(genomes[:40], np.arange(40.0), np.random.default_rng(1), GeneticParams())
+assert bred.shape == (40, arch.genome_size)
+forbidden = ("farm.sim", "farm.config", "farm.render", "farm.evolution", "farm.runs", "pygame")
 loaded = sorted(m for m in sys.modules if m.startswith(forbidden))
-assert not loaded, f"the brain loaded: {loaded}"
+assert not loaded, f"the brain or the genetic algorithm loaded: {loaded}"
 print("ok", out.shape)
 """
 

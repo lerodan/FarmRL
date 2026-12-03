@@ -1,5 +1,7 @@
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -65,6 +67,7 @@ def test_help_lists_the_subcommands():
     assert result.returncode == 0
     assert "watch" in result.stdout
     assert "snapshot" in result.stdout
+    assert "train" in result.stdout
 
 
 def test_watch_without_a_mode_is_a_usage_error():
@@ -242,3 +245,85 @@ def test_snapshot_past_the_end_of_the_round(tmp_path, pygame_display):
     assert png_size(late) == (2150, 1200)
     images = [pixels(pygame_display.image.load(out)) for out in (late, last)]
     assert np.array_equal(images[0], images[1])
+
+
+# --- farm train ---
+
+
+def test_training_a_few_generations(tmp_path):
+    result = run_farm("train", "--generations", "2", "--name", "demo", "--runs-dir", str(tmp_path))
+    assert result.returncode == 0, result.stderr
+
+    lines = result.stdout.splitlines()
+    (run_dir,) = tmp_path.iterdir()
+    assert run_dir.name.endswith("_demo")
+    assert lines[0] == f"run directory: {run_dir}"
+    assert len([line for line in lines if line.startswith("gen ")]) == 6
+    assert lines[-1].startswith("2 generations, 2 rounds in ")
+    assert lines[-1].endswith(" s per round")
+    files = {"config.json", "metrics.csv", "best.npz", "generations"}
+    assert files == {p.name for p in run_dir.iterdir()}
+    assert sorted(p.name for p in (run_dir / "generations").iterdir()) == [
+        "gen_0000.npz",
+        "gen_0001.npz",
+    ]
+
+
+def test_invalid_generation_count():
+    result = run_farm("train", "--generations", "0")
+    assert result.returncode == 2
+    assert "--generations" in result.stderr
+
+
+def test_invalid_run_name(tmp_path):
+    result = run_farm("train", "--generations", "1", "--name", "../x", "--runs-dir", str(tmp_path))
+    assert result.returncode == 2
+    assert "--name" in result.stderr
+    assert not any(tmp_path.iterdir())
+
+
+TRAIN_WITHOUT_PYGAME = """
+import sys
+from farm.cli import main
+
+status = main(["train", "--generations", "1", "--runs-dir", sys.argv[1]])
+loaded = sorted(name for name in sys.modules if name.startswith(("pygame", "farm.render")))
+assert not loaded, f"training loaded: {loaded}"
+print("ok", status)
+"""
+
+
+def test_training_never_loads_pygame(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-c", TRAIN_WITHOUT_PYGAME, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "ok 0"
+
+
+def test_ctrl_c_keeps_the_finished_generations(tmp_path):
+    process = subprocess.Popen(
+        [FARM, "train", "--generations", "100", "--runs-dir", str(tmp_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        for line in process.stdout:
+            if line.startswith("gen    1  mouse"):
+                break
+        process.send_signal(signal.SIGINT)
+        out, err = process.communicate(timeout=60)
+    finally:
+        process.kill()
+    assert process.returncode == 130, err
+    (run_dir,) = tmp_path.iterdir()
+    assert re.search(
+        rf"stopped: ([23]) generations finished, saved in {re.escape(str(run_dir))}", out
+    )
+    saved = sorted(p.name for p in (run_dir / "generations").iterdir())
+    finished = int(re.search(r"stopped: (\d+)", out).group(1))
+    assert saved == [f"gen_{g:04d}.npz" for g in range(finished)]

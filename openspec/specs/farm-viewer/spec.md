@@ -7,11 +7,11 @@ Defines the `farm` command-line program and what it shows on screen or writes to
 ## Requirements
 
 ### Requirement: Command-line program
-The project SHALL install a `farm` command with subcommands. In this slice it SHALL offer `watch` and `snapshot`.
+The project SHALL install a `farm` command with subcommands. It SHALL offer `watch`, `snapshot` and `train`.
 
 #### Scenario: Help lists the subcommands
 - **WHEN** the user runs `farm --help`
-- **THEN** the output lists the `watch` and `snapshot` subcommands and exits with status 0
+- **THEN** the output lists the `watch`, `snapshot` and `train` subcommands and exits with status 0
 
 ### Requirement: Watch the empty farm
 `farm watch --empty` SHALL open a window that runs the farm with apples only, at 30 ticks per second of real time, one tick per frame, until the user closes the window or presses Esc. `--seed N` SHALL select the round seed; the default seed is 0.

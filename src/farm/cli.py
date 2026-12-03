@@ -34,12 +34,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="ticks to run before the snapshot; with --random it stops early if the round ends",
     )
     snapshot.add_argument("--out", type=Path, required=True, help="PNG file to write")
+
+    train = commands.add_parser(
+        "train", help="evolve the critters headless and save every generation in a run directory"
+    )
+    train.add_argument(
+        "--generations", type=_positive_int, required=True, help="generations to run"
+    )
+    train.add_argument(
+        "--name", type=_run_name, default="run", help="run name, part of the directory name"
+    )
+    train.add_argument("--seed", type=int, default=0, help="run seed (default: 0)")
+    train.add_argument(
+        "--runs-dir",
+        type=Path,
+        default=Path("runs"),
+        help="where run directories are created (default: runs)",
+    )
+    train.epilog = "Ctrl+C stops the run; every finished generation stays saved"
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     config = FarmConfig()
+
+    if args.command == "train":
+        return _train(config, args)
 
     from farm import app
     from farm.render.assets import MissingAssetError
@@ -55,6 +76,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"farm: error: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _train(config: FarmConfig, args: argparse.Namespace) -> int:
+    from datetime import datetime
+
+    from farm.evolution import train
+    from farm.runs import RunExistsError, run_dir_name
+
+    run_dir = args.runs_dir / run_dir_name(args.name, datetime.now())
+    try:
+        summary = train(config, args.generations, args.seed, run_dir, args.name, report=_print_now)
+    except RunExistsError as error:
+        print(f"farm: error: {error}", file=sys.stderr)
+        return 1
+    return 130 if summary.interrupted else 0
+
+
+def _print_now(line: str) -> None:
+    print(line, flush=True)
 
 
 def _add_mode(parser: argparse.ArgumentParser) -> None:
@@ -79,6 +119,22 @@ def _positive_float(text: str) -> float:
     if value <= 0:
         raise argparse.ArgumentTypeError(f"must be positive, got {text}")
     return value
+
+
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"must be positive, got {text}")
+    return value
+
+
+def _run_name(text: str) -> str:
+    from farm.runs import check_name
+
+    try:
+        return check_name(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def _non_negative_int(text: str) -> int:

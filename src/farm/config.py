@@ -1,4 +1,4 @@
-"""Simulation configuration with the defaults from docs/PRD.md sections 4 and 5.
+"""Simulation and evolution configuration, with the defaults from docs/PRD.md sections 4 to 6.
 
 Every tunable parameter lives here. The values are starting defaults; slice S6 tunes them.
 Invalid values are rejected when a configuration is created, with an error that names
@@ -6,7 +6,11 @@ the parameter.
 """
 
 import math
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field, fields
+from typing import Any
+
+from farm.neuro.genetic import GeneticParams
 
 
 class ConfigError(ValueError):
@@ -208,6 +212,48 @@ class RoundConfig:
         )
 
 
+@dataclass(frozen=True)
+class EvolutionConfig:
+    """The evolution loop and its genetic algorithm (docs/PRD.md section 6)."""
+
+    elites: int = 2
+    """Top genomes of each species copied unchanged into the next generation."""
+    parents: int = 8
+    """Size of each species' parent pool: its top genomes that may reproduce."""
+    mutation_rate: float = 0.1
+    """Probability that a child gene is mutated."""
+    mutation_std: float = 0.2
+    """Standard deviation of the Gaussian noise added to a mutated gene."""
+    rounds_per_generation: int = 1
+    """Rounds each generation plays, each with its own seed; fitness is their average."""
+
+    def __post_init__(self) -> None:
+        _require(self.elites >= 0, "evolution.elites", f"must not be negative, got {self.elites}")
+        _require(
+            self.parents >= 2,
+            "evolution.parents",
+            f"needs at least 2 genomes to pair, got {self.parents}",
+        )
+        _require(
+            0.0 <= self.mutation_rate <= 1.0,
+            "evolution.mutation_rate",
+            f"must be between 0 and 1, got {self.mutation_rate}",
+        )
+        _require(
+            self.mutation_std >= 0,
+            "evolution.mutation_std",
+            f"must not be negative, got {self.mutation_std}",
+        )
+        _require(
+            self.rounds_per_generation > 0,
+            "evolution.rounds_per_generation",
+            f"must be positive, got {self.rounds_per_generation}",
+        )
+
+    def genetic_params(self) -> GeneticParams:
+        return GeneticParams(self.elites, self.parents, self.mutation_rate, self.mutation_std)
+
+
 def spawn_grid(width: float, height: float, count: int) -> tuple[int, int]:
     """Columns and rows of the spawn grid over a `width` x `height` area.
 
@@ -251,6 +297,7 @@ class FarmConfig:
     brain: BrainConfig = field(default_factory=BrainConfig)
     foxes: FoxConfig = field(default_factory=FoxConfig)
     round: RoundConfig = field(default_factory=RoundConfig)
+    evolution: EvolutionConfig = field(default_factory=EvolutionConfig)
     render: RenderConfig = field(default_factory=RenderConfig)
 
     def __post_init__(self) -> None:
@@ -276,6 +323,47 @@ class FarmConfig:
             f"{court_h} units) without overlapping, at a body radius of {self.critters.radius}",
         )
 
+    def to_dict(self) -> dict[str, Any]:
+        """Every parameter, as plain values that JSON can hold."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "FarmConfig":
+        """The configuration described by `to_dict()` output, checked like a new one.
+
+        A missing section or parameter takes its default. An unknown one is an error, so a
+        typo in a hand-edited file is never silently ignored.
+        """
+        _check_keys(data, _SECTIONS, prefix="")
+        sections = {}
+        for name, section in _SECTIONS.items():
+            if name not in data:
+                continue
+            values = dict(data[name])
+            _check_keys(values, {f.name for f in fields(section)}, prefix=f"{name}.")
+            if section is CritterConfig and "species" in values:
+                names = {f.name for f in fields(SpeciesConfig)}
+                for species in values["species"]:
+                    _check_keys(species, names, prefix="critters.species.")
+                values["species"] = tuple(SpeciesConfig(**s) for s in values["species"])
+            sections[name] = section(**values)
+        return cls(**sections)
+
+    def check_trainable(self) -> None:
+        """Fail with `ConfigError` unless the evolution settings fit the population.
+
+        A world with fewer critters than the parent pool is fine to simulate, so this is
+        checked when training starts rather than when the configuration is created.
+        """
+        per_species = self.critters.per_species
+        for parameter in ("elites", "parents"):
+            value = getattr(self.evolution, parameter)
+            _require(
+                value <= per_species,
+                f"evolution.{parameter}",
+                f"must not exceed critters.per_species ({per_species}), got {value}",
+            )
+
     @property
     def fox_grace_ticks(self) -> int:
         """The grace period in whole ticks: foxes neither move nor catch up to this tick."""
@@ -291,3 +379,12 @@ class FarmConfig:
         """Width and height of the courtyard, in world units."""
         size = self.world.tile_size
         return self.world.courtyard_cols * size, self.world.courtyard_rows * size
+
+
+_SECTIONS = {f.name: f.type for f in fields(FarmConfig)}
+"""Section name -> its configuration class, in the order of `FarmConfig`."""
+
+
+def _check_keys(values: Mapping[str, Any], known, prefix: str) -> None:
+    for key in values:
+        _require(key in known, f"{prefix}{key}", "unknown parameter")

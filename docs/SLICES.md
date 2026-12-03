@@ -85,12 +85,12 @@ S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result conv
 
 ## S4 — Evolution loop
 
-**Goal:** Headless training across generations, one genetic algorithm per species, with saved results.
+**Goal:** The evolution loop (PRD §3, Terms): headless training across generations, one genetic algorithm per species, with saved results.
 
 **Delivers**
 - Environment interface (PRD §10): the farm runs a round and returns per-critter fitness; the genetic algorithm does not import the farm.
 - Fitness = ticks alive, averaged over the rounds of the generation (rounds per generation configurable, default 1).
-- Generation step per species: rank, elitism, top-K parent pool, uniform crossover, Gaussian mutation (PRD §6.2).
+- The genetic algorithm, run once per species per generation: rank, elitism, top-K parent pool, uniform crossover, Gaussian mutation (PRD §6.2).
 - `farm train --generations N --name <run>`: per-round seeds, one stats line per species per generation.
 - Run directory: `config.json`, `metrics.csv`, `generations/gen_XXXX.npz`, `best.npz` (PRD §7).
 - A timing measurement of one round.

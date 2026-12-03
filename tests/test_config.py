@@ -1,9 +1,12 @@
+import json
+
 import pytest
 
 from farm.config import (
     AppleConfig,
     ConfigError,
     CritterConfig,
+    EvolutionConfig,
     FarmConfig,
     FoxConfig,
     RoundConfig,
@@ -139,3 +142,101 @@ def test_negative_end_threshold_is_rejected():
 def test_fox_that_does_not_fit_is_rejected():
     with pytest.raises(ConfigError, match=r"foxes\.radius"):
         FarmConfig(foxes=FoxConfig(radius=600))
+
+
+# --- evolution ---
+
+
+def test_default_evolution():
+    evolution = FarmConfig().evolution
+    assert (evolution.elites, evolution.parents) == (2, 8)
+    assert (evolution.mutation_rate, evolution.mutation_std) == (0.1, 0.2)
+    assert evolution.rounds_per_generation == 1
+    params = evolution.genetic_params()
+    assert (params.elites, params.parents, params.mutation_rate, params.mutation_std) == (
+        2,
+        8,
+        0.1,
+        0.2,
+    )
+
+
+def test_parent_pool_of_one_is_rejected():
+    with pytest.raises(ConfigError, match=r"evolution\.parents"):
+        EvolutionConfig(parents=1)
+
+
+def test_zero_rounds_per_generation_are_rejected():
+    with pytest.raises(ConfigError, match=r"evolution\.rounds_per_generation"):
+        EvolutionConfig(rounds_per_generation=0)
+
+
+def test_parent_pool_larger_than_the_population_is_rejected_for_training():
+    too_small = FarmConfig(critters=CritterConfig(per_species=4))  # fine to simulate
+    with pytest.raises(ConfigError, match=r"evolution\.parents.*critters\.per_species \(4\)"):
+        too_small.check_trainable()
+    small = FarmConfig(
+        critters=CritterConfig(per_species=4), evolution=EvolutionConfig(elites=1, parents=4)
+    )
+    small.check_trainable()
+    FarmConfig().check_trainable()
+
+
+# --- saving and loading ---
+
+
+def json_round_trip(config: FarmConfig) -> FarmConfig:
+    return FarmConfig.from_dict(json.loads(json.dumps(config.to_dict())))
+
+
+def test_saving_and_loading():
+    config = FarmConfig(
+        foxes=FoxConfig(count=3),
+        apples=AppleConfig(max_count=90),
+        evolution=EvolutionConfig(rounds_per_generation=2),
+    )
+    loaded = json_round_trip(config)
+    assert loaded == config
+    assert loaded.critters.species == config.critters.species
+    assert isinstance(loaded.critters.species, tuple)
+
+
+def test_the_default_configuration_round_trips():
+    assert json_round_trip(FarmConfig()) == FarmConfig()
+
+
+def test_loading_an_invalid_value():
+    data = FarmConfig().to_dict()
+    data["foxes"]["speed"] = 0
+    with pytest.raises(ConfigError, match=r"foxes\.speed"):
+        FarmConfig.from_dict(data)
+
+
+@pytest.mark.parametrize(
+    ("path", "name"),
+    [(("foxes", "sped"), r"foxes\.sped"), (("weather",), "weather")],
+)
+def test_loading_an_unknown_key(path, name):
+    data = FarmConfig().to_dict()
+    if len(path) == 2:
+        data[path[0]][path[1]] = 1
+    else:
+        data[path[0]] = {}
+    with pytest.raises(ConfigError, match=f"{name}: unknown parameter"):
+        FarmConfig.from_dict(data)
+
+
+def test_unknown_species_key():
+    data = FarmConfig().to_dict()
+    data["critters"]["species"][0]["wings"] = 2
+    with pytest.raises(ConfigError, match=r"critters\.species\.wings"):
+        FarmConfig.from_dict(data)
+
+
+def test_a_missing_key_takes_its_default():
+    data = FarmConfig(foxes=FoxConfig(count=3)).to_dict()
+    del data["evolution"]
+    del data["foxes"]["speed"]
+    loaded = FarmConfig.from_dict(data)
+    assert loaded.evolution == EvolutionConfig()
+    assert loaded.foxes == FoxConfig(count=3)
