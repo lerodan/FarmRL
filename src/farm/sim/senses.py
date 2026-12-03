@@ -7,7 +7,12 @@ the target is to the critter's right, and a positive turn output turns toward it
 
 Each target is three inputs: sin(angle), cos(angle), and proximity 1 - distance / D, where
 D is the world diagonal. A target that does not exist reads (0, 0, 0).
+
+`find_targets` finds what each sensor looks at; `sense` encodes it. The viewer draws the
+same targets, so its sensor lines show exactly what the brain senses.
 """
+
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -26,6 +31,55 @@ INPUT_NAMES = (
 
 APPLE, FOX_1, FOX_2, FENCE, NEIGHBOR = (slice(k, k + 3) for k in range(0, 15, 3))
 ENERGY = 15
+
+TARGET_KINDS = ("apple", "fox_1", "fox_2", "fence", "neighbor")
+"""The five targets the sensors look for, in input order."""
+
+
+@dataclass(frozen=True, eq=False)
+class Targets:
+    """What each critter's sensors found, before encoding.
+
+    Each field is a pair: the offset from the critter's center to the target, shape (n, 2),
+    and its distance, shape (n,). A target that does not exist has an infinite distance.
+    """
+
+    apple: tuple[np.ndarray, np.ndarray]
+    fox_1: tuple[np.ndarray, np.ndarray]
+    fox_2: tuple[np.ndarray, np.ndarray]
+    fence: tuple[np.ndarray, np.ndarray]
+    neighbor: tuple[np.ndarray, np.ndarray]
+
+    def points(self, pos: np.ndarray, row: int) -> dict[str, tuple[float, float] | None]:
+        """The target points of the critter at `row`, which is at `pos[row]`; None if absent."""
+        x, y = pos[row]
+        found = {}
+        for kind in TARGET_KINDS:
+            offset, dist = getattr(self, kind)
+            present = np.isfinite(dist[row])
+            found[kind] = (
+                (float(x + offset[row, 0]), float(y + offset[row, 1])) if present else None
+            )
+        return found
+
+
+def find_targets(
+    pos: np.ndarray, alive: np.ndarray, apples: np.ndarray, foxes: np.ndarray, interior: Rect
+) -> Targets:
+    """The targets every critter senses: nearest apple, two nearest foxes, nearest fence point
+    and nearest other living critter. Arguments are as in `sense`.
+    """
+    apple = _nearest(pos, apples, k=1)[0]
+    fox_1, fox_2 = _nearest(pos, foxes, k=2)
+
+    # Other living critters: never yourself, never the dead.
+    offset = pos[None, :, :] - pos[:, None, :]
+    dist = np.hypot(offset[..., 0], offset[..., 1])
+    dist[:, ~alive] = np.inf
+    np.fill_diagonal(dist, np.inf)
+    neighbor = _pick(offset, dist, dist.argmin(axis=1))
+
+    return Targets(apple, fox_1, fox_2, _fence(pos, interior), neighbor)
 
 
 def sense(
@@ -48,26 +102,19 @@ def sense(
     out = np.zeros((n, SENSOR_COUNT), dtype=np.float32)
     if n == 0:
         return out
-    frame = (np.cos(heading), np.sin(heading), diagonal)
-
-    out[:, APPLE] = _encode(*_nearest(pos, apples, k=1)[0], *frame)
-
-    fox_targets = _nearest(pos, foxes, k=2)
-    out[:, FOX_1] = _encode(*fox_targets[0], *frame)
-    out[:, FOX_2] = _encode(*fox_targets[1], *frame)
-
-    out[:, FENCE] = _encode(*_fence(pos, interior), *frame)
-
-    # Other living critters: never yourself, never the dead.
-    offset = pos[None, :, :] - pos[:, None, :]
-    dist = np.hypot(offset[..., 0], offset[..., 1])
-    dist[:, ~alive] = np.inf
-    np.fill_diagonal(dist, np.inf)
-    out[:, NEIGHBOR] = _encode(*_pick(offset, dist, dist.argmin(axis=1)), *frame)
-
+    targets = find_targets(pos, alive, apples, foxes, interior)
+    out[:, :ENERGY] = encode_targets(targets, heading, diagonal)
     out[:, ENERGY] = energy_fraction
     out[~alive] = 0
     return out
+
+
+def encode_targets(targets: Targets, heading: np.ndarray, diagonal: float) -> np.ndarray:
+    """Inputs 1–15 of every critter from its targets, shape (n, 15), float64."""
+    frame = (np.cos(heading), np.sin(heading), diagonal)
+    return np.concatenate(
+        [_encode(*getattr(targets, kind), *frame) for kind in TARGET_KINDS], axis=1
+    )
 
 
 def _nearest(pos: np.ndarray, targets: np.ndarray, k: int) -> list[tuple]:

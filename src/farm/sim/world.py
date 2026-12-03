@@ -15,7 +15,7 @@ from farm.neuro.brain import forward
 from farm.sim.critters import Critters, DeathCause, eat
 from farm.sim.foxes import Foxes
 from farm.sim.layout import FarmLayout
-from farm.sim.senses import sense
+from farm.sim.senses import Targets, find_targets, sense
 
 # One independent random stream per subsystem, all derived from the round seed.
 # Append new names at the end only: a child stream depends on its position in this
@@ -115,6 +115,19 @@ class World:
             self.layout.interior,
             self.diagonal,
         )
+
+    def find_targets(self) -> Targets:
+        """What every critter's sensors look at right now, before encoding."""
+        c = self.critters
+        return find_targets(
+            c.pos, c.alive, self.apple_positions(), self.foxes.pos, self.layout.interior
+        )
+
+    def sensed_targets(self, row: int) -> dict[str, tuple[float, float] | None]:
+        """The point each target sensor of the critter at `row` reads right now, by kind
+        (`TARGET_KINDS`), or None for an absent target. The viewer draws these as lines.
+        """
+        return self.find_targets().points(self.critters.pos, row)
 
     def step(self) -> None:
         """Advance the world by one tick.

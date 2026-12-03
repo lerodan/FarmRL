@@ -215,10 +215,12 @@ runs/<timestamp>_<name>/
   metrics.csv               # one row per generation per species
   generations/gen_0000.npz  # genomes per species, fitness, round seeds
   best.npz                  # final elites of each species: "the ideal weights"
+  levels/1_dumb.npz ...     # the five skill levels, each a copy of one generation file
 ```
 
 - `metrics.csv` columns: generation, species, best/mean/median fitness, mean apples eaten, deaths by fox, deaths by starvation, round length in ticks.
 - Every generation is saved in full (120 × 306 float32 ≈ 150 KB), so any generation can be replayed later.
+- **Skill levels**: five generations kept for watching, from clueless to evolved: `dumb` (generation 0), `medium`, `ok` and `good` (the first generations whose learning progress, the smoothed mean fitness averaged over the species, reaches 25%, 50% and 75% of the run's gain), and `best` (the last generation). Training writes them when it ends; `farm levels` rewrites them or picks them by hand. They let a run be watched after its `generations/` folder (about 45 MB for 300 generations) is deleted.
 
 ## 8. Visualization
 
@@ -245,13 +247,14 @@ The animal sprites are 284 px source images. They are scaled down once at load t
 ### 8.3 What is drawn
 
 - **Energy gauge**: a small semi-transparent bar above each critter, showing energy as a fraction of its species' maximum, colored from green (full) to red (starving). Toggle with `g`.
-- **HUD**: generation, tick, critters alive per species, apples on the field, deaths by cause.
-- **Sensor lines**: one highlighted critter (by default the top elite of a species; a key cycles the species), with lines to its nearest apple, foxes, fence point and neighbor.
+- **HUD**: generation (and skill level), tick, critters alive per species, apples on the field, deaths by cause, and the playback state (paused, speed).
+- **Elite stars**: a small gold star over the head of each elite, the top 2 genomes of each species that the genetic algorithm copies unchanged into the next generation, so the viewer sees how they stand out.
+- **Sensor lines**: one highlighted critter (by default the top elite of the first species; `h` cycles the species, then turns the highlight off), with lines to exactly what its sensors read: its nearest apple, both foxes, the nearest fence point and its nearest neighbor. If it dies, the highlight passes to the next-ranked living critter of its species.
 - **Brain view**: the highlighted critter's network, with node colors showing live activations; in the side panel of the watch window when there is room, as an overlay in a corner otherwise and in videos.
 
 ### 8.4 Commands
 
-- **Watch**: `farm watch --run <dir> --gen <n>` replays one round of that generation in real time. `--best` loads `best.npz`.
+- **Watch**: `farm watch --run <dir> --gen <n>` replays one round of that generation in real time, with its saved round seed (the exact round it was scored on) unless `--seed` is given. `--level <name>` replays one of the five skill levels (§7). `--best` plays the best mix: each species fields 8 critters from each level, the `best` level's elites among them, to show how the elites do against every level. Keys: space pauses, `+`/`-` change the speed, `r` restarts the round.
 - **Record**: `farm record` renders a round off-screen and pipes frames to ffmpeg to produce an H.264 `.mp4`. It can render a list of milestone generations (default: 0, 10, 50, final) and an optional 2 × 2 grid video comparing them side by side.
 - **Charts**: `farm plot` turns `metrics.csv` into charts for the slides, per species: fitness (best/mean/median), deaths by cause, and apples eaten per generation.
 

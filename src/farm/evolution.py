@@ -17,8 +17,9 @@ from pathlib import Path
 import numpy as np
 
 from farm.config import FarmConfig
-from farm.neuro.genetic import next_generation
-from farm.runs import RunWriter
+from farm.levels import choose_and_write_levels, levels_line
+from farm.neuro.genetic import next_generation, rank
+from farm.runs import RunWriter, load_run
 from farm.sim.critters import random_population
 from farm.sim.round import Outcome, RoundResult, play_round
 
@@ -81,6 +82,11 @@ class FarmEnvironment:
         return Evaluation(self.names, rounds[0].species.copy(), fitness, rounds)
 
 
+def breeding_rng(run_seed: int, generation: int, species_index: int) -> np.random.Generator:
+    """The generator one species breeds with in one generation of a run."""
+    return np.random.default_rng([run_seed, BREEDING_SALT, generation, species_index])
+
+
 def breed(
     config: FarmConfig,
     run_seed: int,
@@ -92,9 +98,25 @@ def breed(
     params = config.evolution.genetic_params()
     bred = {}
     for index, name in enumerate(config.critters.names):
-        rng = np.random.default_rng([run_seed, BREEDING_SALT, generation, index])
+        rng = breeding_rng(run_seed, generation, index)
         bred[name] = next_generation(genomes[name], fitness[name], rng, params)
     return bred
+
+
+def ranking(
+    config: FarmConfig, run_seed: int, generation: int, fitness: Mapping[str, np.ndarray]
+) -> dict[str, np.ndarray]:
+    """Per species, its genome indices best first, exactly as `breed` ranked them.
+
+    `next_generation` ranks first, with a fresh breeding generator, so ranking with a new copy
+    of that generator gives the same order, ties included. Its first `evolution.elites`
+    entries are the generation's elites: the genomes the next generation starts with, and,
+    for the last generation of a run, the genomes in `best.npz`.
+    """
+    return {
+        name: rank(fitness[name], breeding_rng(run_seed, generation, index))
+        for index, name in enumerate(config.critters.names)
+    }
 
 
 @dataclass(frozen=True)
@@ -178,9 +200,10 @@ def train(
 ) -> TrainingSummary:
     """Run the evolution loop for `generations` generations, saving each one in `run_dir`.
 
-    `report` gets the run directory, one stats line per species per generation, and the
-    time per round at the end. If the user interrupts (Ctrl+C), the finished generations
-    stay saved and the summary says the run was interrupted.
+    `report` gets the run directory, one stats line per species per generation, then at the
+    end the skill levels (which are written to the run's `levels/`) and the time per round.
+    If the user interrupts (Ctrl+C), the finished generations stay saved, their levels are
+    written, and the summary says the run was interrupted.
     """
     config.check_trainable()
     run = RunWriter(run_dir, config, run_seed, generations, name)
@@ -215,15 +238,23 @@ def train(
             finished = generation + 1
             genomes = bred
     except KeyboardInterrupt:
+        if finished:
+            _write_levels(run.path, report)
         report(f"stopped: {_count(finished, 'generation')} finished, saved in {run.path}")
         return TrainingSummary(finished, rounds, seconds, interrupted=True)
 
     summary = TrainingSummary(finished, rounds, seconds)
+    _write_levels(run.path, report)
     report(
         f"{_count(finished, 'generation')}, {_count(rounds, 'round')} in {seconds:.1f} s: "
         f"{summary.seconds_per_round:.2f} s per round"
     )
     return summary
+
+
+def _write_levels(run_dir: Path, report: Callable[[str], None]) -> None:
+    """Choose the run's skill levels from its finished generations, save them, report them."""
+    report(levels_line(choose_and_write_levels(load_run(run_dir))))
 
 
 def _count(n: int, noun: str) -> str:

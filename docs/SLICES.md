@@ -109,9 +109,12 @@ S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result conv
 **Goal:** See what a saved generation learned.
 
 **Delivers**
-- `farm watch --run <dir> --gen <n>` and `farm watch --run <dir> --best`.
+- `farm watch --run <dir> --gen <n>`, `--level <name>` and `--best`; `farm snapshot` takes the same options.
+- Five skill levels per run (`dumb`, `medium`, `ok`, `good`, `best`), chosen by learning progress and saved in the run's `levels/`; `farm train` writes them and `farm levels` rewrites them or picks them by hand.
+- `--best` plays the best mix: 8 critters of each level per species, with the `best` elites.
 - Replay uses the saved round seed by default, or `--seed` to try another.
-- HUD shows the generation number.
+- HUD shows the generation number and level.
+- A gold star over each elite's head.
 - Highlighted critter (top elite of a species, a key cycles the species) with sensor lines to its nearest apple, foxes, fence point and neighbor.
 - Keyboard: space to pause, `+`/`-` to change speed, `r` to restart the round.
 
@@ -131,7 +134,7 @@ S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result conv
 - `farm eval --run <dir> --gens 0,<last> --seeds 10`: mean lifetime, apples eaten and deaths by cause, per species and generation, on fixed evaluation seeds.
 - Tuned defaults (species trade-offs, fox count and speed, apple rate, mutation) committed to config, with a short note in the change's design on what was tried.
 - Decisions on the PRD's open questions (difficulty curve, fox turn limit, rounds per generation).
-- One reference run of about 300 generations, whose `best.npz` and `metrics.csv` are kept for the presentation.
+- One reference run of about 300 generations, whose `config.json`, `best.npz`, `metrics.csv` and `levels/` are kept for the presentation.
 
 **Done when**
 - The reference run meets PRD success criterion S1 for every species (final mean lifetime ≥ 3× generation 0, on 10 seeds).

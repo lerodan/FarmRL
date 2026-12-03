@@ -10,8 +10,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from farm.app import SCREEN_RESERVE, fit_scale, handle_events
+from farm.app import SCREEN_RESERVE, Playback, advance, fit_scale, handle_events
 from farm.config import FarmConfig
+from farm.runs import LEVELS
 
 FARM = str(Path(sys.executable).parent / "farm")
 
@@ -65,9 +66,8 @@ def test_writing_a_snapshot(tmp_path):
 def test_help_lists_the_subcommands():
     result = run_farm("--help")
     assert result.returncode == 0
-    assert "watch" in result.stdout
-    assert "snapshot" in result.stdout
-    assert "train" in result.stdout
+    for command in ("watch", "snapshot", "train", "levels"):
+        assert command in result.stdout
 
 
 def test_watch_without_a_mode_is_a_usage_error():
@@ -75,6 +75,15 @@ def test_watch_without_a_mode_is_a_usage_error():
     assert result.returncode != 0
     assert "--empty" in result.stderr
     assert "--random" in result.stderr
+    assert "--run" in result.stderr
+
+
+def test_watch_help_lists_the_keys():
+    result = run_farm("watch", "--help")
+    assert result.returncode == 0
+    text = " ".join(result.stdout.split())
+    for key in ("space pauses", "+ and - change the speed", "r restarts", "h highlights", "Esc"):
+        assert key in text
 
 
 @pytest.mark.parametrize(
@@ -132,35 +141,163 @@ def test_same_seed_same_critters(tmp_path, pygame_display):
 # --- 5.2 keys in the watch window ---
 
 
-def post_key(pygame, key) -> None:
-    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode="", scancode=0))
+def post_key(pygame, key, unicode: str = "") -> None:
+    pygame.event.post(
+        pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode=unicode, scancode=0)
+    )
+
+
+def press(pygame, view, playback, *keys) -> bool:
+    """Post the keys, then handle them; return whether quitting was asked."""
+    pygame.event.clear()
+    for key in keys:
+        if isinstance(key, tuple):
+            post_key(pygame, *key)
+        else:
+            post_key(pygame, key)
+    return handle_events(pygame, view, playback)
 
 
 def test_g_toggles_the_gauges(pygame_display):
     pygame = pygame_display
-    pygame.event.clear()
-    view = SimpleNamespace(show_gauges=True)
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3)
 
-    post_key(pygame, pygame.K_g)
-    assert handle_events(pygame, view) is False
+    assert press(pygame, view, playback, pygame.K_g) is False
     assert view.show_gauges is False
 
-    post_key(pygame, pygame.K_g)
-    assert handle_events(pygame, view) is False
+    assert press(pygame, view, playback, pygame.K_g) is False
     assert view.show_gauges is True
 
 
 def test_esc_and_closing_quit(pygame_display):
     pygame = pygame_display
     pygame.event.clear()
-    view = SimpleNamespace(show_gauges=True)
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3)
 
     post_key(pygame, pygame.K_ESCAPE)
-    assert handle_events(pygame, view) is True
+    assert handle_events(pygame, view, playback) is True
 
     pygame.event.post(pygame.event.Event(pygame.QUIT))
-    assert handle_events(pygame, view) is True
-    assert handle_events(pygame, view) is False  # nothing pending
+    assert handle_events(pygame, view, playback) is True
+    assert handle_events(pygame, view, playback) is False  # nothing pending
+
+
+# --- S5: playback keys ---
+
+
+def test_pausing_and_resuming(pygame_display):
+    pygame = pygame_display
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3)
+    press(pygame, view, playback, pygame.K_SPACE)
+    assert playback.paused
+    press(pygame, view, playback, pygame.K_SPACE)
+    assert not playback.paused
+
+
+def test_faster(pygame_display):
+    pygame = pygame_display
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3)
+    assert playback.speed == 1 and playback.frame_plan(30) == (1, 30)
+    press(pygame, view, playback, pygame.K_PLUS, pygame.K_EQUALS)
+    assert playback.speed == 4
+    assert playback.frame_plan(30) == (4, 30)
+
+
+def test_speed_limits(pygame_display):
+    pygame = pygame_display
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3)
+    press(pygame, view, playback, pygame.K_MINUS, pygame.K_KP_MINUS, pygame.K_MINUS)
+    assert playback.speed == 0.25
+    assert playback.frame_plan(30) == (1, 7.5)
+    press(pygame, view, playback, *[pygame.K_KP_PLUS] * 10)
+    assert playback.speed == 8
+    assert playback.frame_plan(30) == (8, 30)
+
+
+def test_plus_by_its_character(pygame_display):
+    # A layout where "+" comes from a key pygame does not name K_PLUS or K_EQUALS.
+    pygame = pygame_display
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3)
+    press(pygame, view, playback, (pygame.K_RIGHTBRACKET, "+"))
+    assert playback.speed == 2
+    press(pygame, view, playback, (pygame.K_SLASH, "-"))
+    assert playback.speed == 1
+
+
+def test_cycling_the_species(pygame_display):
+    pygame = pygame_display
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3)
+    seen = [playback.species]
+    for _ in range(4):
+        press(pygame, view, playback, pygame.K_h)
+        seen.append(playback.species)
+    assert seen == [0, 1, 2, None, 0]
+
+
+def test_keys_work_while_paused(pygame_display):
+    pygame = pygame_display
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3)
+    press(pygame, view, playback, pygame.K_SPACE, pygame.K_g, pygame.K_h, pygame.K_r)
+    assert playback.paused and not view.show_gauges
+    assert playback.species == 1 and playback.restart
+
+
+def test_no_species_to_highlight_on_the_empty_farm(pygame_display):
+    pygame = pygame_display
+    view, playback = SimpleNamespace(show_gauges=True), Playback(0)
+    assert playback.species is None
+    press(pygame, view, playback, pygame.K_h)
+    assert playback.species is None
+
+
+def critter_state(world) -> tuple:
+    c = world.critters
+    return (
+        world.tick,
+        c.pos.copy(),
+        c.energy.copy(),
+        c.alive.copy(),
+        c.death_tick.copy(),
+        world.foxes.pos.copy(),
+        world.apple_pos[world.apple_active].copy(),
+    )
+
+
+def same_state(a: tuple, b: tuple) -> bool:
+    return a[0] == b[0] and all(np.array_equal(x, y) for x, y in zip(a[1:], b[1:], strict=True))
+
+
+def short_round():
+    from farm import replay
+    from farm.config import RoundConfig
+
+    return replay.random_brains(FarmConfig(round=RoundConfig(max_ticks=403)), 5)
+
+
+def test_same_round_at_every_speed():
+    r = short_round()
+    slow, fast = r.new_world(), r.new_world()
+    while not fast.round_over:
+        advance(fast, 8)
+        while slow.tick < fast.tick:
+            advance(slow, 1)
+        assert same_state(critter_state(slow), critter_state(fast))
+    assert slow.round_over and slow.end_tick == fast.end_tick == 403
+
+
+def test_restarting_a_replay():
+    r = short_round()
+    first = r.new_world()
+    states = []
+    for _ in range(300):
+        states.append(critter_state(first))
+        advance(first, 1)
+    advance(first, 1000)  # past the end of the round
+    assert first.round_over
+    again = r.new_world()
+    for state in states:
+        assert same_state(critter_state(again), state)
+        advance(again, 1)
 
 
 def pixels(surface) -> np.ndarray:
@@ -179,6 +316,7 @@ os.environ["SDL_VIDEODRIVER"] = "dummy"
 import pygame
 
 import farm.app as app
+from farm import replay
 from farm.config import CritterConfig, FarmConfig, RoundConfig
 from farm.sim.world import World
 
@@ -195,33 +333,42 @@ World.step = step
 
 frames = 0
 real_handle_events = app.handle_events
+keys = {int(k): getattr(pygame, name) for k, name in (a.split(":") for a in sys.argv[2:])}
 
 
-def handle_events(pygame, renderer):
+def handle_events(pygame, renderer, playback):
     global frames
     frames += 1
-    if frames == 10:
+    key = pygame.K_ESCAPE if frames == 10 else keys.get(frames)
+    if key is not None:
         pygame.event.post(
-            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="", scancode=0)
+            pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode="", scancode=0)
         )
-    return real_handle_events(pygame, renderer)
+    return real_handle_events(pygame, renderer, playback)
 
 
 app.handle_events = handle_events
 critters = CritterConfig(per_species=int(sys.argv[1]))
 config = FarmConfig(critters=critters, round=RoundConfig(max_ticks=3))
-app.watch(config, "random", seed=0, scale=0.25)
+app.watch(replay.random_brains(config, 0), scale=0.25)
 print(frames, steps)
 """
 
 
 @pytest.mark.parametrize(
-    ("per_species", "expected"),
-    [("40", "10 [1, 2, 3]"), ("2", "10 []")],  # ends at the cap at tick 3; over at tick 0
+    ("per_species", "keys", "expected"),
+    [
+        ("40", [], "10 [1, 2, 3]"),  # ends at the cap at tick 3
+        ("2", [], "10 []"),  # over at tick 0
+        ("40", ["5:K_r"], "10 [1, 2, 3, 1, 2, 3]"),  # r after the end plays the round again
+        ("40", ["1:K_SPACE"], "10 []"),  # paused from the first frame
+        ("40", ["1:K_SPACE", "4:K_SPACE"], "10 [1, 2, 3]"),  # paused, then resumed
+        ("40", ["1:K_PLUS"], "10 [1, 2, 3]"),  # x2: two ticks per frame, still stops at 3
+    ],
 )
-def test_watch_stops_at_the_end_of_the_round(per_species, expected):
+def test_watch_stops_at_the_end_of_the_round(per_species, keys, expected):
     result = subprocess.run(
-        [sys.executable, "-c", WATCH_SCRIPT, per_species],
+        [sys.executable, "-c", WATCH_SCRIPT, per_species, *keys],
         capture_output=True,
         text=True,
         timeout=60,
@@ -259,9 +406,10 @@ def test_training_a_few_generations(tmp_path):
     assert run_dir.name.endswith("_demo")
     assert lines[0] == f"run directory: {run_dir}"
     assert len([line for line in lines if line.startswith("gen ")]) == 6
+    assert re.fullmatch(r"levels: dumb 0, medium [01], ok [01], good [01], best 1", lines[-2])
     assert lines[-1].startswith("2 generations, 2 rounds in ")
     assert lines[-1].endswith(" s per round")
-    files = {"config.json", "metrics.csv", "best.npz", "generations"}
+    files = {"config.json", "metrics.csv", "best.npz", "generations", "levels"}
     assert files == {p.name for p in run_dir.iterdir()}
     assert sorted(p.name for p in (run_dir / "generations").iterdir()) == [
         "gen_0000.npz",
@@ -284,12 +432,15 @@ def test_invalid_run_name(tmp_path):
 
 TRAIN_WITHOUT_PYGAME = """
 import sys
+from pathlib import Path
 from farm.cli import main
 
 status = main(["train", "--generations", "1", "--runs-dir", sys.argv[1]])
+(run_dir,) = Path(sys.argv[1]).iterdir()
+levels_status = main(["levels", "--run", str(run_dir)])
 loaded = sorted(name for name in sys.modules if name.startswith(("pygame", "farm.render")))
-assert not loaded, f"training loaded: {loaded}"
-print("ok", status)
+assert not loaded, f"training or levels loaded: {loaded}"
+print("ok", status, levels_status)
 """
 
 
@@ -301,7 +452,7 @@ def test_training_never_loads_pygame(tmp_path):
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines()[-1] == "ok 0"
+    assert result.stdout.splitlines()[-1] == "ok 0 0"
 
 
 def test_ctrl_c_keeps_the_finished_generations(tmp_path):
@@ -327,3 +478,153 @@ def test_ctrl_c_keeps_the_finished_generations(tmp_path):
     saved = sorted(p.name for p in (run_dir / "generations").iterdir())
     finished = int(re.search(r"stopped: (\d+)", out).group(1))
     assert saved == [f"gen_{g:04d}.npz" for g in range(finished)]
+
+
+# --- farm levels ---
+
+
+def small_run(tmp_path, generations: int):
+    from tests.test_runs import train_small
+
+    run, _, _ = train_small(tmp_path, generations=generations)
+    return run
+
+
+def test_levels_for_a_run_trained_before_levels_existed(tmp_path):
+    run = small_run(tmp_path, generations=3)
+    shutil.rmtree(run.path / "levels")
+
+    result = run_farm("levels", "--run", str(run.path))
+
+    assert result.returncode == 0, result.stderr
+    assert re.fullmatch(
+        r"levels: dumb 0, medium [0-2], ok [0-2], good [0-2], best 2", result.stdout.strip()
+    )
+    assert sorted(p.name for p in (run.path / "levels").iterdir()) == [
+        "1_dumb.npz",
+        "2_medium.npz",
+        "3_ok.npz",
+        "4_good.npz",
+        "5_best.npz",
+    ]
+
+
+def test_picking_the_levels_by_hand(tmp_path):
+    run = small_run(tmp_path, generations=8)
+
+    result = run_farm("levels", "--run", str(run.path), "--gens", "0,2,3,5,last")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "levels: dumb 0, medium 2, ok 3, good 5, best 7"
+    assert [run.level(name).generation for name in LEVELS] == [0, 2, 3, 5, 7]
+
+
+def test_a_generation_that_is_not_saved(tmp_path):
+    run = small_run(tmp_path, generations=3)
+    before = {p.name: p.read_bytes() for p in (run.path / "levels").iterdir()}
+
+    result = run_farm("levels", "--run", str(run.path), "--gens", "0,1,1,2,80")
+
+    assert result.returncode == 1
+    assert "generation 80" in result.stderr
+    assert {p.name: p.read_bytes() for p in (run.path / "levels").iterdir()} == before
+
+
+@pytest.mark.parametrize("gens", ["0,1,2", "0,1,x,2,3", "0,1,-2,2,3"])
+def test_malformed_level_generations(tmp_path, gens):
+    result = run_farm("levels", "--run", str(tmp_path), "--gens", gens)
+    assert result.returncode == 2
+    assert "--gens" in result.stderr
+
+
+def test_levels_of_a_folder_that_is_not_a_run(tmp_path):
+    result = run_farm("levels", "--run", str(tmp_path))
+    assert result.returncode == 1
+    assert "not a run directory" in result.stderr
+    assert str(tmp_path) in result.stderr
+
+
+# --- S5: watching a run ---
+
+
+@pytest.fixture(scope="module")
+def ten_run(tmp_path_factory):
+    from tests.test_replay import TEN, trained
+
+    return trained(tmp_path_factory.mktemp("runs") / "ten", TEN, generations=3)
+
+
+@pytest.mark.parametrize("command", [["watch"], ["snapshot", "--out", "x.png"]])
+def test_run_without_a_generation(command, tmp_path):
+    result = run_farm(*command, "--run", str(tmp_path))
+    assert result.returncode == 2
+    for option in ("--gen", "--level", "--best"):
+        assert option in result.stderr
+
+
+def test_generation_without_a_run():
+    result = run_farm("watch", "--random", "--gen", "3")
+    assert result.returncode == 2
+    assert "--run" in result.stderr
+
+
+def test_unknown_level(tmp_path):
+    result = run_farm("watch", "--run", str(tmp_path), "--level", "great")
+    assert result.returncode == 2
+    for level in LEVELS:
+        assert level in result.stderr
+
+
+def test_watch_a_folder_that_is_not_a_run(tmp_path):
+    folder = tmp_path / "some" / "folder"
+    folder.mkdir(parents=True)
+    result = run_farm("watch", "--run", str(folder), "--gen", "0", dummy=False)
+    assert result.returncode == 1
+    assert str(folder) in result.stderr
+    assert "not a run directory" in result.stderr
+
+
+def test_watch_a_generation_that_is_not_saved(ten_run):
+    result = run_farm("watch", "--run", str(ten_run.path), "--gen", "80", dummy=False)
+    assert result.returncode == 1
+    assert "generation 80" in result.stderr
+    assert "0 to 2" in result.stderr
+
+
+def test_watch_levels_not_written(ten_run, tmp_path):
+    copy = tmp_path / "copy"
+    shutil.copytree(ten_run.path, copy)
+    shutil.rmtree(copy / "levels")
+    for option in (["--best"], ["--level", "ok"]):
+        result = run_farm("watch", "--run", str(copy), *option, dummy=False)
+        assert result.returncode == 1
+        assert f"farm levels --run {copy}" in result.stderr
+
+
+def test_snapshot_of_a_generation(ten_run, tmp_path, pygame_display):
+    out = tmp_path / "frame.png"
+    args = ("snapshot", "--run", str(ten_run.path), "--gen", "last", "--ticks", "300")
+    result = run_farm(*args, "--out", str(out), dummy=False)
+    assert result.returncode == 0, result.stderr
+    assert png_size(out) == (2150, 1200)
+
+    # The same frame as the replay drawn in this process, stars and highlight included.
+    from farm import app, replay
+    from farm.render.assets import load_assets
+    from farm.render.frame import FrameRenderer
+
+    r = replay.generation(ten_run, "last")
+    world = r.new_world()
+    app.advance(world, 300)
+    renderer = FrameRenderer(r.config, world.layout, load_assets(r.config))
+    expected = renderer.render(world, app.overlay(r, world, app.Playback(3)))
+    assert np.array_equal(pixels(pygame_display.image.load(out)), pixels(expected))
+
+
+@pytest.mark.parametrize("option", [["--level", "ok"], ["--best"], ["--gen", "1", "--seed", "4"]])
+def test_snapshot_of_other_replays(ten_run, tmp_path, option):
+    out = tmp_path / "frame.png"
+    args = ("snapshot", "--run", str(ten_run.path), *option, "--ticks", "60", "--out", str(out))
+    result = run_farm(*args)
+    assert result.returncode == 0, result.stderr
+    assert png_size(out) == (2150, 1200)

@@ -6,12 +6,15 @@
       generations/gen_0000.npz  genomes per species as they played, fitness, round seeds,
                                 and every critter's result in every round
       best.npz                  the elites of each species in the last finished generation
+      levels/1_dumb.npz ...     five generations from clueless to evolved, copied whole
+      levels/5_best.npz         (see `farm.levels`)
 
 Everything after a generation is written before the next one starts, so an interrupted run
 keeps every finished generation. This module needs only numpy and the configuration, so
 replays, evaluations and charts can read a run without the training code.
 """
 
+import csv
 import json
 import os
 import re
@@ -44,6 +47,10 @@ class RunExistsError(FileExistsError):
     """The run directory already exists. Nothing was written."""
 
 
+class NotARunError(FileNotFoundError):
+    """The directory is not a run: it has no `config.json`."""
+
+
 def check_name(name: str) -> str:
     if not NAME_PATTERN.fullmatch(name):
         raise ValueError(f"run name {name!r}: use only letters, digits, '.', '_' and '-'")
@@ -54,8 +61,19 @@ def run_dir_name(name: str, started: datetime) -> str:
     return f"{started:%Y%m%d-%H%M%S}_{check_name(name)}"
 
 
+LEVELS = ("dumb", "medium", "ok", "good", "best")
+"""Skill level names, from the least to the most evolved (see `farm.levels`)."""
+
+
 def generation_file(generation: int) -> str:
     return f"gen_{generation:04d}.npz"
+
+
+def level_file(name: str) -> str:
+    """The file name of a level inside `levels/`: `1_dumb.npz` to `5_best.npz`."""
+    if name not in LEVELS:
+        raise ValueError(f"unknown level {name!r}, expected one of {list(LEVELS)}")
+    return f"{LEVELS.index(name) + 1}_{name}.npz"
 
 
 class RunWriter:
@@ -154,19 +172,28 @@ class Run:
         return [int(f.stem.removeprefix("gen_")) for f in files]
 
     def generation(self, generation: int) -> SavedGeneration:
-        path = self.path / "generations" / generation_file(generation)
-        with np.load(path) as data:
-            names = _names(data)
-            return SavedGeneration(
-                generation=int(data["generation"]),
-                names=names,
-                genomes={n: data[f"genomes_{n}"] for n in names},
-                fitness={n: data[f"fitness_{n}"] for n in names},
-                round_seeds=data["round_seeds"],
-                ticks_alive=data["ticks_alive"],
-                apples_eaten=data["apples_eaten"],
-                outcome=data["outcome"],
-            )
+        return load_generation_file(self.path / "generations" / generation_file(generation))
+
+    def level_path(self, name: str) -> Path:
+        return self.path / "levels" / level_file(name)
+
+    def level(self, name: str) -> SavedGeneration:
+        """A skill level: a whole generation, read from `levels/` (FileNotFoundError if absent)."""
+        return load_generation_file(self.level_path(name))
+
+    def mean_fitness(self) -> np.ndarray:
+        """Mean fitness from `metrics.csv`, shape (species, generations), species in
+        configuration order, for generations 0 to the last finished one."""
+        names = self.config.critters.names
+        with (self.path / "metrics.csv").open() as file:
+            rows = list(csv.DictReader(file))
+        generations = 1 + max((int(row["generation"]) for row in rows), default=-1)
+        mean = np.full((len(names), generations), np.nan)
+        for row in rows:
+            mean[names.index(row["species"]), int(row["generation"])] = float(row["mean_fitness"])
+        if np.isnan(mean).any():
+            raise ValueError(f"{self.path / 'metrics.csv'} is missing rows")
+        return mean
 
     def best(self) -> SavedBest:
         with np.load(self.path / "best.npz") as data:
@@ -179,9 +206,27 @@ class Run:
             )
 
 
+def load_generation_file(path: Path) -> SavedGeneration:
+    """Read a generation file, or a level file, which holds the same arrays."""
+    with np.load(path) as data:
+        names = _names(data)
+        return SavedGeneration(
+            generation=int(data["generation"]),
+            names=names,
+            genomes={n: data[f"genomes_{n}"] for n in names},
+            fitness={n: data[f"fitness_{n}"] for n in names},
+            round_seeds=data["round_seeds"],
+            ticks_alive=data["ticks_alive"],
+            apples_eaten=data["apples_eaten"],
+            outcome=data["outcome"],
+        )
+
+
 def load_run(path: Path) -> Run:
     """Open a run directory written by `farm train`."""
     path = Path(path)
+    if not (path / "config.json").is_file():
+        raise NotARunError(f"not a run directory, it has no config.json: {path}")
     info = json.loads((path / "config.json").read_text())
     return Run(
         path=path,

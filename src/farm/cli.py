@@ -5,6 +5,13 @@ import sys
 from pathlib import Path
 
 from farm.config import FarmConfig
+from farm.runs import LEVELS
+
+WATCH_KEYS = (
+    "keys: space pauses and resumes; + and - change the speed (x0.25 to x8); r restarts the "
+    "round; h highlights the next species, then nobody; g shows or hides the energy gauges; "
+    "Esc quits"
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -20,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="window scale factor (default: fit the screen, at most 1.0)",
     )
-    watch.epilog = "keys: g shows or hides the energy gauges; Esc quits"
+    watch.epilog = WATCH_KEYS
 
     snapshot = commands.add_parser(
         "snapshot", help="write one rendered frame to a PNG file, without opening a window"
@@ -52,30 +59,80 @@ def build_parser() -> argparse.ArgumentParser:
         help="where run directories are created (default: runs)",
     )
     train.epilog = "Ctrl+C stops the run; every finished generation stays saved"
+
+    levels = commands.add_parser(
+        "levels",
+        help="choose a run's five skill levels (dumb, medium, ok, good, best) and save them",
+    )
+    levels.add_argument("--run", type=Path, required=True, help="run directory")
+    levels.add_argument(
+        "--gens",
+        type=_level_generations,
+        default=None,
+        metavar="A,B,C,D,E",
+        help="the generations of dumb, medium, ok, good and best, by hand; 'last' names the "
+        "last saved generation (default: chosen from the learning progress)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command in ("watch", "snapshot"):
+        _check_run_options(parser, args)
     config = FarmConfig()
 
     if args.command == "train":
         return _train(config, args)
+    if args.command == "levels":
+        return _levels(args)
+
+    from farm.replay import ReplayError
+
+    try:
+        replay = _replay(config, args)  # reads the run, if any, before any window opens
+    except ReplayError as error:
+        print(f"farm: error: {error}", file=sys.stderr)
+        return 1
 
     from farm import app
     from farm.render.assets import MissingAssetError
 
-    mode = "random" if args.random else "empty"
     try:
         if args.command == "watch":
-            app.watch(config, mode, seed=args.seed, scale=args.scale)
+            app.watch(replay, scale=args.scale)
         elif args.command == "snapshot":
-            app.snapshot(config, mode, seed=args.seed, ticks=args.ticks, out=args.out)
+            app.snapshot(replay, ticks=args.ticks, out=args.out)
             print(f"wrote {args.out}")
     except MissingAssetError as error:
         print(f"farm: error: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _check_run_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    picked = args.gen is not None or args.level is not None or args.best
+    if args.run is not None and not picked:
+        parser.error("--run needs one of the arguments --gen, --level or --best")
+    if args.run is None and picked:
+        parser.error("--gen, --level and --best need --run")
+
+
+def _replay(config: FarmConfig, args: argparse.Namespace):
+    """What `watch` or `snapshot` plays. Raises `ReplayError` if the run cannot be replayed."""
+    from farm import replay
+
+    if args.empty:
+        return replay.empty(config, 0 if args.seed is None else args.seed)
+    if args.random:
+        return replay.random_brains(config, 0 if args.seed is None else args.seed)
+    run = replay.open_run(args.run)
+    if args.gen is not None:
+        return replay.generation(run, args.gen, args.seed)
+    if args.level is not None:
+        return replay.level(run, args.level, args.seed)
+    return replay.best_mix(run, args.seed)
 
 
 def _train(config: FarmConfig, args: argparse.Namespace) -> int:
@@ -93,6 +150,28 @@ def _train(config: FarmConfig, args: argparse.Namespace) -> int:
     return 130 if summary.interrupted else 0
 
 
+def _levels(args: argparse.Namespace) -> int:
+    from farm.levels import LevelsError, choose_and_write_levels, levels_line, write_levels
+    from farm.runs import NotARunError, load_run
+
+    try:
+        run = load_run(args.run)
+        if args.gens is None:
+            generations = choose_and_write_levels(run)
+        else:
+            saved = run.generations_saved
+            last = saved[-1] if saved else None
+            generations = tuple(last if g == "last" else g for g in args.gens)
+            if None in generations:
+                raise LevelsError(f"no generation is saved in {run.path}")
+            write_levels(run, generations)
+    except (NotARunError, LevelsError) as error:
+        print(f"farm: error: {error}", file=sys.stderr)
+        return 1
+    print(levels_line(generations))
+    return 0
+
+
 def _print_now(line: str) -> None:
     print(line, flush=True)
 
@@ -106,12 +185,44 @@ def _add_mode(parser: argparse.ArgumentParser) -> None:
         help="one round of critters with random generation-0 brains drawn from the seed, "
         "and the foxes",
     )
+    mode.add_argument(
+        "--run",
+        type=Path,
+        metavar="DIR",
+        help="a round from a training run, with the run's configuration: one of --gen, "
+        "--level or --best",
+    )
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument(
+        "--gen",
+        type=_generation,
+        metavar="N",
+        help="with --run: replay generation N ('last' for the last saved one)",
+    )
+    which.add_argument(
+        "--level",
+        choices=LEVELS,
+        help="with --run: replay one of the run's skill levels",
+    )
+    which.add_argument(
+        "--best",
+        action="store_true",
+        help="with --run: the best mix, critters from every level with the best elites starred",
+    )
 
 
 def _add_seed(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "--seed", type=int, default=0, help="round seed, and brain seed with --random (default: 0)"
+        "--seed",
+        type=int,
+        default=None,
+        help="round seed, and brain seed with --random (default: 0; with --run, the round "
+        "seed saved with the generation)",
     )
+
+
+def _generation(text: str) -> int | str:
+    return text if text == "last" else _non_negative_int(text)
 
 
 def _positive_float(text: str) -> float:
@@ -135,6 +246,14 @@ def _run_name(text: str) -> str:
         return check_name(text)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def _level_generations(text: str) -> list[int | str]:
+    """Five comma-separated generations, each a number or `last`."""
+    values = [v.strip() for v in text.split(",")]
+    if len(values) != 5:
+        raise argparse.ArgumentTypeError(f"needs 5 generations, got {len(values)}: {text}")
+    return [v if v == "last" else _non_negative_int(v) for v in values]
 
 
 def _non_negative_int(text: str) -> int:

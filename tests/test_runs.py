@@ -12,8 +12,8 @@ from farm.config import (
     FoxConfig,
     RoundConfig,
 )
-from farm.evolution import FarmEnvironment, breed, train
-from farm.runs import RunExistsError, RunWriter, check_name, load_run, run_dir_name
+from farm.evolution import FarmEnvironment, breed, ranking, train
+from farm.runs import LEVELS, RunExistsError, RunWriter, check_name, load_run, run_dir_name
 from farm.sim.critters import random_population
 from farm.sim.round import Outcome, play_round
 from tests.test_evolution import SMALL
@@ -97,11 +97,18 @@ def test_a_new_run(tmp_path):
         "config.json",
         "generations/gen_0000.npz",
         "generations/gen_0001.npz",
+        "levels/1_dumb.npz",
+        "levels/2_medium.npz",
+        "levels/3_ok.npz",
+        "levels/4_good.npz",
+        "levels/5_best.npz",
         "metrics.csv",
     ]
     assert run.generations_saved == [0, 1]
     assert lines[0] == f"run directory: {run.path}"
     assert len([line for line in lines if line.startswith("gen ")]) == 6
+    assert lines[-2].startswith("levels: dumb 0, ")
+    assert lines[-2].endswith(", best 1")
     assert lines[-1].endswith("s per round")
     assert (summary.generations, summary.rounds, summary.interrupted) == (2, 2, False)
 
@@ -150,6 +157,33 @@ def test_best_of_the_last_generation(tmp_path):
             assert rows.size and last.fitness[name][rows[0]] == fitness
 
 
+TWO_ELITES = FarmConfig(
+    critters=CritterConfig(per_species=4),
+    round=RoundConfig(max_ticks=400),
+    evolution=EvolutionConfig(elites=2, parents=4),
+)
+"""The small farm with 2 elites. Rounds hit the 400-tick cap, so survivors tie on fitness."""
+
+
+def test_ranking_gives_the_elites_of_the_next_generation(tmp_path):
+    run, _, _ = train_small(tmp_path, generations=3, config=TWO_ELITES)
+    one, two = run.generation(1), run.generation(2)
+    order = ranking(run.config, run.seed, 1, one.fitness)
+    tied = False
+    for name in one.names:
+        assert np.array_equal(one.genomes[name][order[name][:2]], two.genomes[name][:2])
+        tied |= np.count_nonzero(one.fitness[name] == one.fitness[name].max()) > 2
+    assert tied, "no species had more than 2 critters tied at the top: ties were not tested"
+
+
+def test_ranking_of_the_last_generation_gives_best(tmp_path):
+    run, _, _ = train_small(tmp_path, generations=3, config=TWO_ELITES)
+    last, best = run.generation(2), run.best()
+    order = ranking(run.config, run.seed, 2, last.fitness)
+    for name in last.names:
+        assert np.array_equal(last.genomes[name][order[name][:2]], best.genomes[name])
+
+
 def test_loading_a_saved_generation(tmp_path):
     run, _, _ = train_small(tmp_path, generations=2, seed=3)
     first, second = run.generation(0), run.generation(1)
@@ -170,6 +204,8 @@ def test_same_seed_same_run(tmp_path):
     a, _, _ = train_small(tmp_path, generations=3, seed=4, name="a")
     b, _, _ = train_small(tmp_path, generations=3, seed=4, name="b")
     assert (a.path / "metrics.csv").read_text() == (b.path / "metrics.csv").read_text()
+    for name in LEVELS:
+        assert a.level_path(name).read_bytes() == b.level_path(name).read_bytes()
     for generation in range(3):
         ga, gb = a.generation(generation), b.generation(generation)
         for field in ("round_seeds", "ticks_alive", "apples_eaten", "outcome"):
@@ -217,3 +253,32 @@ def test_interrupting_a_run(tmp_path):
     assert run.best().generation == 4
     assert lines[-1] == f"stopped: 5 generations finished, saved in {run.path}"
     assert summary.interrupted and summary.generations == 5
+
+
+def test_levels_of_an_interrupted_run(tmp_path):
+    env = InterruptedEnvironment(SMALL, at=5)
+    run, lines, _ = train_small(tmp_path, generations=100, environment=env)
+    assert run.level("best").generation == 4
+    assert run.level("dumb").generation == 0
+    assert lines[-2].startswith("levels: dumb 0, ") and lines[-2].endswith(", best 4")
+
+
+def test_interrupted_before_any_generation_writes_no_levels(tmp_path):
+    env = InterruptedEnvironment(SMALL, at=0)
+    run, lines, _ = train_small(tmp_path, generations=100, environment=env)
+    assert not (run.path / "levels").exists()
+    assert not any(line.startswith("levels:") for line in lines)
+
+
+def test_a_level_is_a_copy_of_its_generation(tmp_path):
+    run, _, _ = train_small(tmp_path, generations=3)
+    assert sorted(p.name for p in (run.path / "levels").iterdir()) == [
+        "1_dumb.npz",
+        "2_medium.npz",
+        "3_ok.npz",
+        "4_good.npz",
+        "5_best.npz",
+    ]
+    best = run.level_path("best").read_bytes()
+    assert best == (run.path / "generations" / "gen_0002.npz").read_bytes()
+    assert run.level("dumb").generation == 0

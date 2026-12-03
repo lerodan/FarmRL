@@ -15,6 +15,9 @@ from farm.sim.senses import (
     INPUT_NAMES,
     NEIGHBOR,
     SENSOR_COUNT,
+    TARGET_KINDS,
+    encode_targets,
+    find_targets,
     sense,
 )
 from farm.sim.world import World
@@ -219,3 +222,68 @@ def test_partly_empty():
     rabbit = 40  # rows 40..79 are rabbits
     world.critters.energy[rabbit] = 5 * 30  # 5 s of a 20 s maximum
     assert world.sense()[rabbit, ENERGY] == pytest.approx(0.25)
+
+
+# --- sensed targets ---
+
+
+def test_points_of_a_hand_placed_scene():
+    pos = np.array([(1000.0, 700.0), (1000.0, 750.0)])
+    targets = find_targets(
+        pos,
+        np.ones(2, dtype=bool),
+        np.array([(1100.0, 700.0), (1000.0, 300.0)]),
+        np.array([(1000.0, 500.0), (1600.0, 700.0), (300.0, 700.0)]),
+        INTERIOR,
+    )
+    assert targets.points(pos, 0) == {
+        "apple": (1100, 700),
+        "fox_1": (1000, 500),
+        "fox_2": (1600, 700),
+        "fence": (1000, 1150),
+        "neighbor": (1000, 750),
+    }
+
+
+def test_absent_targets_have_no_point():
+    pos = np.array([(1000.0, 700.0), (1040.0, 700.0)])
+    targets = find_targets(
+        pos, np.array([True, False]), np.empty((0, 2)), np.array([(1000.0, 500.0)]), INTERIOR
+    )
+    points = targets.points(pos, 0)
+    assert points["apple"] is None
+    assert points["neighbor"] is None
+    assert points["fox_1"] == (1000, 500)
+    assert points["fox_2"] is None
+    assert points["fence"] == (1000, 1150)
+
+
+def test_targets_match_the_inputs():
+    config = FarmConfig()
+    world = World(config, seed=2, genomes=random_population(config, 2))
+    for _ in range(300):
+        world.step()
+    c = world.critters
+    assert np.count_nonzero(c.alive) > 0
+    encoded = encode_targets(world.find_targets(), c.heading, world.diagonal)
+    sensed = world.sense()
+    rows = np.flatnonzero(c.alive)
+    assert np.array_equal(encoded[rows].astype(np.float32), sensed[rows, :ENERGY])
+
+    # The points re-encode to the same inputs: the lines the viewer draws are what is sensed.
+    for row in rows:
+        points = world.sensed_targets(int(row))
+        for kind, sensor in zip(TARGET_KINDS, (APPLE, FOX_1, FOX_2, FENCE, NEIGHBOR), strict=True):
+            point = points[kind]
+            if point is None:
+                assert not sensed[row, sensor].any()
+                continue
+            dx, dy = point[0] - c.pos[row, 0], point[1] - c.pos[row, 1]
+            dist = math.hypot(dx, dy)
+            h = c.heading[row]
+            expected = (
+                (-dx * math.sin(h) + dy * math.cos(h)) / dist if dist else 0.0,
+                (dx * math.cos(h) + dy * math.sin(h)) / dist if dist else 0.0,
+                1 - dist / world.diagonal,
+            )
+            assert sensed[row, sensor] == pytest.approx(expected, abs=1e-5)

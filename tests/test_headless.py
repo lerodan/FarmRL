@@ -31,3 +31,48 @@ def test_simulating_without_pygame():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok 100"
+
+
+REPLAYS = """
+import sys
+from pathlib import Path
+
+from farm import replay
+from farm.config import CritterConfig, EvolutionConfig, FarmConfig, RoundConfig
+from farm.evolution import train
+from farm.runs import load_run
+
+config = FarmConfig(
+    critters=CritterConfig(per_species=5),
+    round=RoundConfig(max_ticks=50),
+    evolution=EvolutionConfig(elites=2, parents=4),
+)
+train(config, 2, 0, Path(sys.argv[1]) / "run", "run", report=lambda line: None)
+run = load_run(Path(sys.argv[1]) / "run")
+replays = [
+    replay.empty(config, 0),
+    replay.random_brains(config, 0),
+    replay.generation(run, 0),
+    replay.generation(run, "last"),
+    replay.level(run, "ok"),
+    replay.best_mix(run),
+]
+for r in replays:
+    world = r.new_world()
+    for _ in range(20):
+        if not world.round_over:
+            world.step()
+    if world.critters is not None:
+        world.sensed_targets(replay.highlight_row(world, r, 0) or 0)
+loaded = sorted(name for name in sys.modules if name.startswith(("pygame", "farm.render")))
+assert not loaded, f"replays loaded: {loaded}"
+print("ok", len(replays))
+"""
+
+
+def test_replays_without_pygame(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-c", REPLAYS, str(tmp_path)], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok 6"

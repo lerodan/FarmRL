@@ -401,3 +401,188 @@ def test_frames_are_opaque_on_a_window_with_alpha(renderer, pygame_display):
         assert frame.get_masks()[3] == 0
         assert window_alpha_after_copying(pygame_display, frame) == 255
         world.step()
+
+
+# --- S5: stars, highlight, sensor lines, HUD of replays ---
+
+ELITES = [0, 1, 40, 41, 80, 81]
+
+
+def elite_mask(rows=ELITES, n: int = 120) -> np.ndarray:
+    mask = np.zeros(n, dtype=bool)
+    mask[rows] = True
+    return mask
+
+
+def near(pixel, color, tolerance: int = 4) -> bool:
+    return np.abs(np.asarray(pixel[:3], dtype=int) - color).max() <= tolerance
+
+
+def test_stars_over_the_elites(renderer, pygame_display):
+    from farm.render.frame import STAR_GAP, draw_stars, gauge_rect
+
+    world = critter_world()
+    canvas = pygame_display.Surface((2150, 1200))
+    rects = draw_stars(canvas, world.critters, elite_mask(), renderer.star)
+
+    assert len(rects) == 6
+    for rect, row in zip(rects, ELITES, strict=True):
+        x, y = world.critters.pos[row]
+        assert rect.centerx == round(x)
+        assert rect.bottom == gauge_rect(x, y, world.critters.radius).top - STAR_GAP
+
+
+def test_a_dead_elite_has_no_star(renderer, pygame_display):
+    from farm.render.frame import draw_stars
+
+    world = critter_world()
+    world.critters.kill([41], 1, DeathCause.CAUGHT)
+    canvas = pygame_display.Surface((2150, 1200))
+    rects = draw_stars(canvas, world.critters, elite_mask(), renderer.star)
+
+    assert len(rects) == 5
+    x, y = world.critters.pos[41]
+    assert all(rect.centerx != round(x) or rect.bottom > y - 30 for rect in rects)
+
+
+def test_no_stars_without_elites(renderer, pygame_display):
+    from farm.render.frame import Overlay, draw_stars
+
+    world = critter_world()
+    canvas = pygame_display.Surface((2150, 1200))
+    assert draw_stars(canvas, world.critters, np.zeros(120, dtype=bool), renderer.star) == []
+    plain = pixels(renderer.render(world))
+    none = pixels(renderer.render(world, Overlay(elite=np.zeros(120, dtype=bool))))
+    assert np.array_equal(plain, none)
+
+
+def star_center(world, row: int, renderer) -> tuple[int, int]:
+    from farm.render.frame import star_rect
+
+    x, y = world.critters.pos[row]
+    return star_rect(x, y, world.critters.radius, renderer.star).center
+
+
+def test_star_with_gauges_hidden(renderer):
+    from farm.render.frame import STAR_COLOR, Overlay
+
+    world = critter_world(per_species=1)
+    world.critters.pos[0] = (600, 600)
+    overlay = Overlay(elite=np.array([True, False, False]))
+    shown = pixels(renderer.render(world, overlay))
+    renderer.show_gauges = False
+    try:
+        hidden = pixels(renderer.render(world, overlay))
+    finally:
+        renderer.show_gauges = True
+    x, y = star_center(world, 0, renderer)
+    assert near(shown[x, y], STAR_COLOR)
+    assert near(hidden[x, y], STAR_COLOR)
+
+
+def test_stars_on_top(renderer):
+    from farm.render.frame import STAR_COLOR, Overlay
+
+    world = critter_world(per_species=1)
+    world.critters.pos[0] = (600, 600)
+    x, y = star_center(world, 0, renderer)
+    world.foxes.pos[0] = (x, y)  # a fox right over the star
+    frame = pixels(renderer.render(world, Overlay(elite=np.array([True, False, False]))))
+    assert near(frame[x, y], STAR_COLOR)
+
+
+def sensor_scene(apples: bool = True) -> World:
+    """The highlighted bird at (1000, 700), a rabbit at (1000, 750), the mouse far away, an
+    apple at (1100, 700) and the only two foxes at (1000, 500) and (1600, 700)."""
+    from farm.config import FoxConfig
+
+    config = FarmConfig(
+        critters=CritterConfig(per_species=1),
+        apples=AppleConfig(initial_count=0, spawn_interval_ticks=10**6, max_count=5),
+        foxes=FoxConfig(count=2),
+    )
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    world.critters.pos[:] = [(1000, 700), (1000, 750), (300, 300)]
+    world.foxes.pos[:] = [(1000, 500), (1600, 700)]
+    if apples:
+        world.apple_pos[0] = (1100, 700)
+        world.apple_active[0] = True
+    return world
+
+
+def test_lines_to_every_target(renderer, pygame_display):
+    from farm.render.frame import LINE_COLORS, RING_COLOR, Overlay, draw_sensor_lines
+
+    world = sensor_scene()
+    canvas = pygame_display.Surface((2150, 1200))
+    drawn = draw_sensor_lines(canvas, world.critters.pos[0], world.sensed_targets(0))
+    assert sorted(drawn) == sorted(
+        [
+            ("apple", (1000, 700), (1100, 700)),
+            ("fox_1", (1000, 700), (1000, 500)),
+            ("fox_2", (1000, 700), (1600, 700)),
+            ("fence", (1000, 700), (1000, 1150)),
+            ("neighbor", (1000, 700), (1000, 750)),
+        ]
+    )
+
+    frame = pixels(renderer.render(world, Overlay(highlight=0)))
+    assert near(frame[1050, 700], LINE_COLORS["apple"])
+    assert near(frame[1000, 600], LINE_COLORS["fox_1"])
+    assert near(frame[1300, 700], LINE_COLORS["fox_2"])
+    assert near(frame[1000, 1000], LINE_COLORS["fence"])
+    assert any(near(frame[x, 700], RING_COLOR) for x in (979, 980, 981))  # the ring, left side
+
+
+def test_no_apple_line_without_apples(pygame_display):
+    from farm.render.frame import draw_sensor_lines
+
+    world = sensor_scene(apples=False)
+    canvas = pygame_display.Surface((2150, 1200))
+    drawn = draw_sensor_lines(canvas, world.critters.pos[0], world.sensed_targets(0))
+    assert sorted(kind for kind, _, _ in drawn) == ["fence", "fox_1", "fox_2", "neighbor"]
+
+
+def test_no_highlight_for_a_dead_critter(renderer):
+    from farm.render.frame import Overlay
+
+    world = sensor_scene()
+    world.critters.kill([0], 1, DeathCause.CAUGHT)
+    assert np.array_equal(
+        pixels(renderer.render(world, Overlay(highlight=0))), pixels(renderer.render(world))
+    )
+
+
+def test_hud_of_a_level():
+    from farm.render.frame import hud_text
+
+    text = hud_text(600, 20.0, 85, 110, label="gen 40 (good)", paused=True, speed=2.0)
+    assert text == "gen 40 (good) · tick 600 · 20.0 s · apples 85/110 · paused · ×2"
+
+
+def test_hud_at_normal_playback():
+    from farm.render.frame import hud_text
+
+    text = hud_text(90, 3.0, 85, 110, label="gen 3")
+    assert text == "gen 3 · tick 90 · 3.0 s · apples 85/110"
+    assert "paused" not in text and "×" not in text
+
+
+def test_hud_of_the_best_mix_and_slow_playback():
+    from farm.render.frame import hud_text
+
+    alive = [("bird", 40), ("rabbit", 40), ("mouse", 40)]
+    text = hud_text(0, 0.0, 70, 110, alive, label="best mix", speed=0.25)
+    assert text.startswith("best mix · tick 0 · ")
+    assert text.endswith("mouse 40 · ×0.25")
+
+
+def test_hud_reads_the_overlay(renderer, monkeypatch):
+    import farm.render.frame as frame
+    from farm.render.frame import Overlay
+
+    seen = []
+    monkeypatch.setattr(frame, "draw_hud", lambda surface, font, text: seen.append(text))
+    renderer.render(critter_world(), Overlay(label="gen 7", paused=True, speed=8.0))
+    assert seen[0].startswith("gen 7 · tick 0 · ")
+    assert seen[0].endswith(" · paused · ×8")
