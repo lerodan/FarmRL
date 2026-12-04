@@ -1,0 +1,78 @@
+{
+  "name": "reference",
+  "seed": 0,
+  "generations": 300,
+  "config": {
+    "world": {
+      "width": 2150,
+      "height": 1200,
+      "tile_size": 50,
+      "ticks_per_second": 30,
+      "courtyard_cols": 11,
+      "courtyard_rows": 8
+    },
+    "apples": {
+      "initial_count": 70,
+      "spawn_interval_ticks": 1,
+      "max_count": 200,
+      "radius": 10.0
+    },
+    "critters": {
+      "per_species": 40,
+      "radius": 14.0,
+      "max_turn": 0.2,
+      "species": [
+        {
+          "name": "bird",
+          "sprite": "bird.png",
+          "speed": 8.0,
+          "energy_per_apple_s": 6.0,
+          "max_energy_s": 15.0
+        },
+        {
+          "name": "rabbit",
+          "sprite": "rabbit.png",
+          "speed": 6.75,
+          "energy_per_apple_s": 8.0,
+          "max_energy_s": 20.0
+        },
+        {
+          "name": "mouse",
+          "sprite": "mouse.png",
+          "speed": 6.25,
+          "energy_per_apple_s": 15.0,
+          "max_energy_s": 35.0
+        }
+      ]
+    },
+    "brain": {
+      "hidden": 16,
+      "init_std": 0.5
+    },
+    "foxes": {
+      "count": 4,
+      "radius": 20.0,
+      "speed": 4.5,
+      "grace_s": 3.0,
+      "rest_s": 1.0,
+      "max_turn": null,
+      "new_fox_every_s": 20.0
+    },
+    "round": {
+      "max_ticks": 5400,
+      "end_alive": 2
+    },
+    "evolution": {
+      "elites": 2,
+      "parents": 8,
+      "mutation_rate": 0.1,
+      "mutation_std": 0.2,
+      "rounds_per_generation": 1
+    },
+    "render": {
+      "decoration_seed": 7,
+      "decoration_density": 0.15,
+      "hud_font_size": 22
+    }
+  }
+}

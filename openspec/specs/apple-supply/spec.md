@@ -21,22 +21,22 @@ Every apple SHALL lie entirely inside the fence: its center SHALL be at least on
 - **THEN** every apple center lies within x from 60 to 2090 and y from 60 to 1140
 
 ### Requirement: Periodic spawn
-While the field holds fewer apples than the cap, one new apple SHALL appear every 4 ticks by default, on ticks 4, 8, 12 and so on.
+While the field holds fewer apples than the cap, one new apple SHALL appear every tick by default. The interval SHALL be configurable: with an interval of N ticks, apples appear on ticks N, 2N, 3N and so on.
 
 #### Scenario: Spawn schedule
 - **WHEN** a world with the default configuration is stepped 60 times
-- **THEN** it holds 85 apples
+- **THEN** it holds 130 apples
 
 #### Scenario: Between spawn ticks
-- **WHEN** a world with the default configuration is stepped 3 times
-- **THEN** it still holds 70 apples
+- **WHEN** a world with a spawn interval of 4 ticks is stepped 3 times, then once more
+- **THEN** it still holds 70 apples after the third step, and 71 after the fourth
 
 ### Requirement: Apple cap
-The field SHALL never hold more than 110 apples by default. A spawn that falls due while the field is full SHALL be skipped, not saved for later.
+The field SHALL never hold more than 200 apples by default. A spawn that falls due while the field is full SHALL be skipped, not saved for later.
 
 #### Scenario: Reaching the cap
 - **WHEN** a world with the default configuration is stepped 300 times
-- **THEN** it holds exactly 110 apples
+- **THEN** it holds exactly 200 apples
 
 #### Scenario: Skipped spawns are not queued
 - **WHEN** the field has been full for several spawn intervals and then one apple is removed
@@ -47,4 +47,4 @@ The simulation SHALL allow apples to be removed from the field, so that later sl
 
 #### Scenario: Removal frees room
 - **WHEN** 3 apples are removed from a full field
-- **THEN** the field holds 107 apples until the next spawn tick
+- **THEN** the field holds 197 apples until the next spawn tick

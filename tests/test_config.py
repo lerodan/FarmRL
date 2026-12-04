@@ -13,6 +13,7 @@ from farm.config import (
     SpeciesConfig,
     WorldConfig,
     spawn_grid,
+    with_overrides,
 )
 
 
@@ -25,8 +26,8 @@ def test_defaults_match_prd_section_4():
     assert config.world.ticks_per_second == 30
     assert (config.world.courtyard_cols, config.world.courtyard_rows) == (11, 8)
     assert config.apples.initial_count == 70
-    assert config.apples.spawn_interval_ticks == 4
-    assert config.apples.max_count == 110
+    assert config.apples.spawn_interval_ticks == 1
+    assert config.apples.max_count == 200
     assert config.apples.radius == 10.0
 
 
@@ -61,9 +62,9 @@ def test_default_species():
         s.name: (s.sprite, s.speed, s.energy_per_apple_s, s.max_energy_s) for s in critters.species
     }
     assert table == {
-        "bird": ("bird.png", 8.0, 4.0, 10.0),
+        "bird": ("bird.png", 8.0, 6.0, 15.0),
         "rabbit": ("rabbit.png", 6.75, 8.0, 20.0),
-        "mouse": ("mouse.png", 5.75, 15.0, 35.0),
+        "mouse": ("mouse.png", 6.25, 15.0, 35.0),
     }
     assert critters.names == ("bird", "rabbit", "mouse")
     assert critters.per_species == 40
@@ -79,7 +80,7 @@ def test_default_brain():
 
 
 def test_species_with_zero_speed_is_rejected():
-    with pytest.raises(ConfigError, match=r"critters\.species\[rabbit\]\.speed"):
+    with pytest.raises(ConfigError, match=r"critters\.species\.rabbit\.speed"):
         SpeciesConfig("rabbit", "rabbit.png", speed=0, energy_per_apple_s=8, max_energy_s=20)
 
 
@@ -112,16 +113,17 @@ def test_default_foxes():
 
     assert foxes.count == 4
     assert foxes.radius == 20.0
-    assert foxes.speed == 5.0
+    assert foxes.speed == 4.5
     assert foxes.grace_s == 3.0
     assert foxes.rest_s == 1.0
+    assert foxes.new_fox_every_s == 20.0
     assert config.fox_grace_ticks == 90
     assert config.fox_rest_ticks == 30
 
 
 def test_default_round():
     round_config = FarmConfig().round
-    assert round_config.max_ticks == 2700
+    assert round_config.max_ticks == 5400
     assert round_config.end_alive == 2
 
 
@@ -240,3 +242,111 @@ def test_a_missing_key_takes_its_default():
     loaded = FarmConfig.from_dict(data)
     assert loaded.evolution == EvolutionConfig()
     assert loaded.foxes == FoxConfig(count=3)
+
+
+# --- S6: overrides (`farm train --set`) ---
+
+
+def test_two_overrides():
+    config = with_overrides(
+        FarmConfig(), {"foxes.count": "3", "critters.species.mouse.max_energy_s": "20"}
+    )
+    assert config.foxes == FoxConfig(count=3)
+    mouse = config.critters.species[2]
+    assert (mouse.name, mouse.max_energy_s, mouse.speed) == ("mouse", 20.0, 6.25)
+    expected = FarmConfig().to_dict()
+    expected["foxes"]["count"] = 3
+    expected["critters"]["species"][2]["max_energy_s"] = 20.0
+    assert config.to_dict() == expected
+
+
+def test_no_overrides():
+    assert with_overrides(FarmConfig(), {}) == FarmConfig()
+
+
+def test_overrides_start_from_the_given_configuration():
+    base = FarmConfig(foxes=FoxConfig(count=2, speed=4.0))
+    assert with_overrides(base, {"foxes.count": "1"}).foxes == FoxConfig(count=1, speed=4.0)
+
+
+def test_values_take_the_parameter_type():
+    config = with_overrides(FarmConfig(), {"foxes.speed": "4", "round.max_ticks": "5400"})
+    assert config.foxes.speed == 4.0 and isinstance(config.foxes.speed, float)
+    assert config.round.max_ticks == 5400 and isinstance(config.round.max_ticks, int)
+
+
+def test_parameters_that_must_agree_change_together():
+    config = with_overrides(
+        FarmConfig(), {"apples.initial_count": "150", "apples.max_count": "200"}
+    )
+    assert (config.apples.initial_count, config.apples.max_count) == (150, 200)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"foxes.count": "2.5"}, r"foxes\.count: must be a whole number"),
+        ({"foxes.speed": "fast"}, r"foxes\.speed: must be a number"),
+        ({"foxes.count": "-1"}, r"foxes\.count: must not be negative"),
+        ({"foxes.colour": "red"}, r"foxes\.colour: unknown parameter"),
+        ({"weather.rain": "1"}, r"weather\.rain: unknown parameter"),
+        ({"foxes": "3"}, r"foxes: unknown parameter"),
+        ({"critters.species": "x"}, r"critters\.species: unknown parameter"),
+        ({"critters.species.cat.speed": "5"}, r"critters\.species\.cat: unknown species"),
+        ({"critters.species.mouse.tail": "5"}, r"critters\.species\.mouse\.tail: unknown"),
+        ({"critters.species.mouse.speed": "0"}, r"critters\.species\.mouse\.speed: must be"),
+    ],
+)
+def test_invalid_overrides(overrides, message):
+    with pytest.raises(ConfigError, match=message):
+        with_overrides(FarmConfig(), overrides)
+
+
+def test_a_boolean_parameter():
+    # No boolean parameter exists yet; the rule is checked on the parser directly.
+    from farm.config import _parse_value
+
+    assert _parse_value("x.flag", "true", False) is True
+    assert _parse_value("x.flag", "False", True) is False
+    with pytest.raises(ConfigError, match=r"x\.flag: must be true or false"):
+        _parse_value("x.flag", "yes", False)
+
+
+def test_fox_turn_limit():
+    assert FoxConfig().max_turn is None
+    assert FoxConfig(max_turn=0.1).max_turn == 0.1
+    with pytest.raises(ConfigError, match=r"foxes\.max_turn"):
+        FoxConfig(max_turn=0.0)
+    config = FarmConfig(foxes=FoxConfig(max_turn=0.1))
+    assert FarmConfig.from_dict(json.loads(json.dumps(config.to_dict()))) == config
+
+
+def test_new_fox_interval():
+    assert FarmConfig().new_fox_ticks == 600
+    assert FarmConfig(foxes=FoxConfig(new_fox_every_s=None)).new_fox_ticks is None
+    assert FarmConfig(foxes=FoxConfig(new_fox_every_s=0.001)).new_fox_ticks == 1
+    with pytest.raises(ConfigError, match=r"foxes\.new_fox_every_s"):
+        FoxConfig(new_fox_every_s=0.0)
+    off = with_overrides(FarmConfig(), {"foxes.new_fox_every_s": "none"})
+    assert off.foxes.new_fox_every_s is None
+    assert FarmConfig.from_dict(json.loads(json.dumps(off.to_dict()))) == off
+    assert FarmConfig.from_dict(json.loads(json.dumps(FarmConfig().to_dict()))) == FarmConfig()
+
+
+def test_a_run_saved_before_new_foxes_gets_none():
+    data = json.loads(json.dumps(FarmConfig().to_dict()))
+    del data["foxes"]["new_fox_every_s"]
+    assert FarmConfig.from_dict(data).foxes.new_fox_every_s is None
+    del data["foxes"]
+    assert FarmConfig.from_dict(data).foxes.new_fox_every_s == 20.0
+
+
+def test_overriding_an_optional_parameter():
+    limited = with_overrides(FarmConfig(), {"foxes.max_turn": "0.1"})
+    assert limited.foxes.max_turn == 0.1
+    assert with_overrides(limited, {"foxes.max_turn": "none"}).foxes.max_turn is None
+    assert with_overrides(limited, {"foxes.max_turn": "0.2"}).foxes.max_turn == 0.2
+    with pytest.raises(ConfigError, match=r"foxes\.max_turn: must be a number or none"):
+        with_overrides(FarmConfig(), {"foxes.max_turn": "sharp"})
+    with pytest.raises(ConfigError, match=r"foxes\.speed: must be a number"):
+        with_overrides(FarmConfig(), {"foxes.speed": "none"})

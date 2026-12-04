@@ -45,11 +45,11 @@ A round SHALL end at the first tick at which every species has 2 or fewer critte
 - **THEN** its round is never over
 
 ### Requirement: Tick cap
-A round that has not ended by the species condition SHALL end at tick 2700 (90 simulated seconds) by default. The cap SHALL be configurable.
+A round that has not ended by the species condition SHALL end at tick 5400 (180 simulated seconds) by default. The cap SHALL be configurable.
 
 #### Scenario: Reaching the cap
-- **WHEN** a round runs with critters that cannot die before tick 2700
-- **THEN** the round ends at tick 2700, and the reason is the tick cap
+- **WHEN** a round runs with critters that cannot die before tick 5400
+- **THEN** the round ends at tick 5400, and the reason is the tick cap
 
 ### Requirement: No steps after the end
 Once a round is over, stepping the world SHALL fail with an error that says the round is over, and the world's state SHALL stay as it was at the end.
@@ -74,4 +74,4 @@ The simulation SHALL offer one call that takes a configuration, a seed and genom
 
 #### Scenario: A generation-0 round
 - **WHEN** a round is played with the default configuration and 40 random generation-0 genomes per species
-- **THEN** it ends by itself, at or before tick 2700, and returns one result for each of the 120 critters
+- **THEN** it ends by itself, at or before tick 5400, and returns one result for each of the 120 critters

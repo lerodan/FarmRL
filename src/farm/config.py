@@ -8,7 +8,7 @@ the parameter.
 import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any
+from typing import Any, get_args
 
 from farm.neuro.genetic import GeneticParams
 
@@ -78,8 +78,8 @@ class AppleConfig:
     """How apples appear on the field."""
 
     initial_count: int = 70
-    spawn_interval_ticks: int = 4
-    max_count: int = 110
+    spawn_interval_ticks: int = 1
+    max_count: int = 200
     radius: float = 10.0
 
     def __post_init__(self) -> None:
@@ -112,18 +112,18 @@ class SpeciesConfig:
 
     def __post_init__(self) -> None:
         _require(bool(self.name), "critters.species.name", "must not be empty")
-        prefix = f"critters.species[{self.name}]"
+        prefix = f"critters.species.{self.name}"
         _require(bool(self.sprite), f"{prefix}.sprite", "must not be empty")
         for parameter in ("speed", "energy_per_apple_s", "max_energy_s"):
             value = getattr(self, parameter)
             _require(value > 0, f"{prefix}.{parameter}", f"must be positive, got {value}")
 
 
-BIRD = SpeciesConfig("bird", "bird.png", speed=8.0, energy_per_apple_s=4.0, max_energy_s=10.0)
+BIRD = SpeciesConfig("bird", "bird.png", speed=8.0, energy_per_apple_s=6.0, max_energy_s=15.0)
 RABBIT = SpeciesConfig(
     "rabbit", "rabbit.png", speed=6.75, energy_per_apple_s=8.0, max_energy_s=20.0
 )
-MOUSE = SpeciesConfig("mouse", "mouse.png", speed=5.75, energy_per_apple_s=15.0, max_energy_s=35.0)
+MOUSE = SpeciesConfig("mouse", "mouse.png", speed=6.25, energy_per_apple_s=15.0, max_energy_s=35.0)
 
 
 @dataclass(frozen=True)
@@ -181,15 +181,29 @@ class FoxConfig:
 
     count: int = 4
     radius: float = 20.0
-    speed: float = 5.0
+    speed: float = 4.5
     """Distance covered in one tick."""
     grace_s: float = 3.0
     """Seconds the foxes wait in the openings at the start of a round."""
     rest_s: float = 1.0
     """Seconds a fox stands still after a catch."""
+    max_turn: float | None = None
+    """Largest heading change of a chasing fox in one tick, in radians; None turns at once."""
+    new_fox_every_s: float | None = 20.0
+    """Seconds between new foxes, counted from the end of the grace period; None adds none."""
 
     def __post_init__(self) -> None:
         _require(self.count >= 0, "foxes.count", f"must not be negative, got {self.count}")
+        _require(
+            self.max_turn is None or self.max_turn > 0,
+            "foxes.max_turn",
+            f"must be positive or none, got {self.max_turn}",
+        )
+        _require(
+            self.new_fox_every_s is None or self.new_fox_every_s > 0,
+            "foxes.new_fox_every_s",
+            f"must be positive or none, got {self.new_fox_every_s}",
+        )
         _require(self.radius > 0, "foxes.radius", f"must be positive, got {self.radius}")
         _require(self.speed > 0, "foxes.speed", f"must be positive, got {self.speed}")
         _require(self.grace_s >= 0, "foxes.grace_s", f"must not be negative, got {self.grace_s}")
@@ -200,7 +214,7 @@ class FoxConfig:
 class RoundConfig:
     """When a round ends."""
 
-    max_ticks: int = 2700
+    max_ticks: int = 5400
     """Tick cap: the round ends here if it has not ended before."""
     end_alive: int = 2
     """The round ends when every species has at most this many critters alive."""
@@ -332,7 +346,9 @@ class FarmConfig:
         """The configuration described by `to_dict()` output, checked like a new one.
 
         A missing section or parameter takes its default. An unknown one is an error, so a
-        typo in a hand-edited file is never silently ignored.
+        typo in a hand-edited file is never silently ignored. One exception keeps older runs
+        as they were trained: a `foxes` section without `new_fox_every_s` was saved before
+        new foxes existed, so it gets none.
         """
         _check_keys(data, _SECTIONS, prefix="")
         sections = {}
@@ -341,6 +357,8 @@ class FarmConfig:
                 continue
             values = dict(data[name])
             _check_keys(values, {f.name for f in fields(section)}, prefix=f"{name}.")
+            if section is FoxConfig:
+                values.setdefault("new_fox_every_s", None)
             if section is CritterConfig and "species" in values:
                 names = {f.name for f in fields(SpeciesConfig)}
                 for species in values["species"]:
@@ -375,6 +393,14 @@ class FarmConfig:
         return round(self.foxes.rest_s * self.world.ticks_per_second)
 
     @property
+    def new_fox_ticks(self) -> int | None:
+        """Ticks between new foxes, at least 1; None when no new foxes come."""
+        every = self.foxes.new_fox_every_s
+        if every is None:
+            return None
+        return max(1, round(every * self.world.ticks_per_second))
+
+    @property
     def courtyard_size(self) -> tuple[int, int]:
         """Width and height of the courtyard, in world units."""
         size = self.world.tile_size
@@ -383,6 +409,64 @@ class FarmConfig:
 
 _SECTIONS = {f.name: f.type for f in fields(FarmConfig)}
 """Section name -> its configuration class, in the order of `FarmConfig`."""
+
+
+def with_overrides(config: FarmConfig, overrides: Mapping[str, str]) -> FarmConfig:
+    """`config` with some parameters changed, as `farm train --set PARAM=VALUE` does.
+
+    A parameter is named `section.parameter`, such as `foxes.speed`, or, for a species,
+    `critters.species.<species name>.<parameter>`. Each value is text, read as the type of
+    the value it replaces: an integer parameter takes `3` but not `2.5`, a float takes `3` or
+    `4.5`, a boolean takes `true` or `false`. The new configuration is checked as a whole, so
+    two parameters that must agree can change together. Raises `ConfigError`, naming the
+    parameter, for an unknown parameter or an invalid value.
+    """
+    data = config.to_dict()
+    for path, text in overrides.items():
+        keys = path.split(".")
+        if keys[:2] == ["critters", "species"] and len(keys) == 4:
+            by_name = {species["name"]: species for species in data["critters"]["species"]}
+            _require(keys[2] in by_name, ".".join(keys[:3]), "unknown species")
+            section, key, cls = by_name[keys[2]], keys[3], SpeciesConfig
+        elif len(keys) == 2 and isinstance(data.get(keys[0]), dict):
+            section, key, cls = data[keys[0]], keys[1], _SECTIONS[keys[0]]
+        else:
+            raise ConfigError(f"{path}: unknown parameter")
+        _require(
+            key in section and not isinstance(section[key], dict | list | tuple),
+            path,
+            "unknown parameter",
+        )
+        optional = type(None) in get_args({f.name: f.type for f in fields(cls)}[key])
+        section[key] = _parse_value(path, text, section[key], optional)
+    return FarmConfig.from_dict(data)
+
+
+def _parse_value(path: str, text: str, current: Any, optional: bool = False) -> Any:
+    """`text` read as the type of `current`, the value it replaces.
+
+    An optional parameter also takes `none`; while it is none, any number is accepted.
+    """
+    word = text.strip()
+    if optional and word.lower() == "none":
+        return None
+    if current is None:
+        try:
+            return float(word)
+        except ValueError:
+            raise ConfigError(f"{path}: must be a number or none, got {text!r}") from None
+    if isinstance(current, bool):
+        _require(word.lower() in ("true", "false"), path, f"must be true or false, got {text!r}")
+        return word.lower() == "true"
+    try:
+        if isinstance(current, int):
+            return int(word)
+        if isinstance(current, float):
+            return float(word)
+    except ValueError:
+        kind = "a whole number" if isinstance(current, int) else "a number"
+        raise ConfigError(f"{path}: must be {kind}, got {text!r}") from None
+    return text
 
 
 def _check_keys(values: Mapping[str, Any], known, prefix: str) -> None:

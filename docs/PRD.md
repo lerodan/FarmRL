@@ -57,7 +57,7 @@ These names mean the same thing in the docs, the code and the presentation.
 
 ## 4. Simulation
 
-All values in this section are **starting defaults** in a config file. Slice S6 tunes them.
+All values in this section are defaults in a config file. Slice S6 tuned them so that every species learns (criterion S1 in §11); `--set` changes any of them for one run (§7).
 
 ### 4.1 World
 
@@ -74,8 +74,8 @@ All values in this section are **starting defaults** in a config file. Slice S6 
 | Parameter | Default |
 | --- | --- |
 | Apples at round start | 70, at uniform random positions inside the fence |
-| Spawn rate | 1 apple every 4 ticks |
-| Maximum apples on the field | 110 |
+| Spawn rate | 1 apple every tick |
+| Maximum apples on the field | 200 |
 
 - A critter eats an apple by touching it. The apple disappears and the critter gains its species' energy per apple.
 - **A critter with a full energy reserve does not eat**: the apple stays on the field for someone else.
@@ -86,9 +86,9 @@ Energy is measured in **seconds of life left**. It drops by one second per secon
 
 | Species | Sprite | Speed (px/tick) | Energy per apple (s) | Maximum reserve (s) |
 | --- | --- | --- | --- | --- |
-| Bird | `bird.png` | 8.0 (1.6× fox) | 4 | 10 |
-| Rabbit | `rabbit.png` | 6.75 (1.35× fox) | 8 | 20 |
-| Mouse | `mouse.png` | 5.75 (1.15× fox) | 15 | 35 |
+| Bird | `bird.png` | 8.0 (1.78× fox) | 6 | 15 |
+| Rabbit | `rabbit.png` | 6.75 (1.5× fox) | 8 | 20 |
+| Mouse | `mouse.png` | 6.25 (1.39× fox) | 15 | 35 |
 
 Shared by all species:
 
@@ -103,7 +103,7 @@ Shared by all species:
 - **Soft collision**: critters cannot overlap. Overlapping bodies push each other apart, across all species. Without this, critters of the same species, with near-identical brains, would end up stacked on top of each other and moving as a single body.
 - A critter dies when its energy reaches 0 (**starved**) or when a fox touches it (**caught**). The cause and tick of death are recorded.
 
-Apples are scarce at the start of a round on purpose: 120 critters burn more energy than the field produces. Hunger forces critters to take risks.
+Apples are plentiful: the field can make more energy than 120 critters burn. A critter that does not look for food still starves, so finding apples is the first skill to evolve, and reaching them without meeting a fox the second. S6 found food the strongest lever for learning: with the first supply (one apple every 4 ticks, at most 110), more than half of the birds still starved after 100 generations, and the birds' lifetime grew only ×1.3.
 
 ### 4.4 Foxes
 
@@ -111,8 +111,9 @@ Apples are scarce at the start of a round on purpose: 120 critters burn more ene
 | --- | --- |
 | Number of foxes | 4, one per corner |
 | Entry | Through the corner gaps after a 3 s grace period |
+| New foxes | One every 20 s after the grace period, through the next corner in turn: 12 foxes by 180 s |
 | Body radius | 20 px |
-| Speed | 5.0 px/tick |
+| Speed | 4.5 px/tick |
 | Cooldown after a catch | 30 ticks (1 s), standing still |
 
 - Foxes do not eat, do not starve, and have no neural network.
@@ -120,14 +121,15 @@ Apples are scarce at the start of a round on purpose: 120 critters burn more ene
 - A fox catches one critter per touch.
 - Foxes push each other apart (soft collision), so four foxes chasing the same critter do not merge into one.
 - Every critter species is faster than the foxes. Foxes win by cornering critters against the fence, by catching critters that go for apples near them, and by outnumbering them.
+- New foxes keep coming, so the farm gets more dangerous as the round goes on. Without them, the better the critters learn to escape, the more of them would live to the tick cap.
 
 ### 4.5 Round lifecycle
 
 1. Spawn critters (one per genome) in the courtyard and the initial apples. Foxes wait outside the corners.
-2. Each tick: sense, think (batched forward pass), act, resolve collisions, move foxes (after the grace period), resolve catches, resolve eating, drain energy, resolve starvation, spawn apples.
-3. The round ends when **every species has 2 or fewer critters alive**, or when it reaches the **tick cap** (2700 ticks = 90 s).
+2. Each tick: sense, think (batched forward pass), act, resolve collisions, move foxes (after the grace period), resolve catches, bring in a new fox (every 20 s), resolve eating, drain energy, resolve starvation, spawn apples.
+3. The round ends when **every species has 2 or fewer critters alive**, or when it reaches the **tick cap** (5400 ticks = 180 s).
 
-A generation may play more than one round, each with a different seed, and average the fitness across them. This reduces luck at a proportional cost in training time. Default: 1 round per generation. S6 decides whether to raise it.
+A generation may play more than one round, each with a different seed, and average the fitness across them. This reduces luck at a proportional cost in training time. Default: 1 round per generation; S6 kept it (§13).
 
 ## 5. The critter's brain
 
@@ -205,7 +207,7 @@ Generation 0 genomes are drawn from N(0, 0.5). The exact scheme is a design deci
 
 ## 7. Evolution loop (training) and artifacts
 
-- `farm train` runs the evolution loop for N generations headless (no window) and prints one line of stats per species per generation.
+- `farm train` runs the evolution loop for N generations headless (no window) and prints one line of stats per species per generation. `--set PARAM=VALUE` (repeatable) changes configuration parameters for one run, such as `--set foxes.speed=4.0` or `--set critters.species.mouse.max_energy_s=20`, so experiments need no code change; `config.json` records the values used.
 - Each round uses a seed derived from the run seed, the generation number and the round number.
 - Run directory layout (`runs/` is git-ignored):
 
@@ -221,6 +223,7 @@ runs/<timestamp>_<name>/
 - `metrics.csv` columns: generation, species, best/mean/median fitness, mean apples eaten, deaths by fox, deaths by starvation, round length in ticks.
 - Every generation is saved in full (120 × 306 float32 ≈ 150 KB), so any generation can be replayed later.
 - **Skill levels**: five generations kept for watching, from clueless to evolved: `dumb` (generation 0), `medium`, `ok` and `good` (the first generations whose learning progress, the smoothed mean fitness averaged over the species, reaches 25%, 50% and 75% of the run's gain), and `best` (the last generation). Training writes them when it ends; `farm levels` rewrites them or picks them by hand. They let a run be watched after its `generations/` folder (about 45 MB for 300 generations) is deleted.
+- **Reference run**: the repository keeps one run of 300 generations, trained with the default configuration, in `reference/`: its `config.json`, `metrics.csv`, `best.npz`, `levels/`, and `eval.csv` from `farm eval` (about 1 MB; no `generations/`). The brain view, the videos, the charts and the presentation (S7 to S9) start from it. Tests check that it still matches the code: when a change alters the defaults or the simulation, the reference run is trained again.
 
 ## 8. Visualization
 
@@ -255,6 +258,7 @@ The animal sprites are 284 px source images. They are scaled down once at load t
 ### 8.4 Commands
 
 - **Watch**: `farm watch --run <dir> --gen <n>` replays one round of that generation in real time, with its saved round seed (the exact round it was scored on) unless `--seed` is given. `--level <name>` replays one of the five skill levels (§7). `--best` plays the best mix: each species fields 8 critters from each level, the `best` level's elites among them, to show how the elites do against every level. Keys: space pauses, `+`/`-` change the speed, `r` restarts the round.
+- **Evaluate**: `farm eval --run <dir> --gens 0,last --seeds 10` plays each listed generation alone on the farm, one round per evaluation seed, and prints per species and generation the mean lifetime, apples eaten and deaths by cause, then each species' improvement from the first listed generation to the last and whether criterion S1 (§11) is met. The evaluation seeds are fixed and the same for every run, and training never plays them. `--out` writes the rows as CSV.
 - **Record**: `farm record` renders a round off-screen and pipes frames to ffmpeg to produce an H.264 `.mp4`. It can render a list of milestone generations (default: 0, 10, 50, final) and an optional 2 × 2 grid video comparing them side by side.
 - **Charts**: `farm plot` turns `metrics.csv` into charts for the slides, per species: fitness (best/mean/median), deaths by cause, and apples eaten per generation.
 
@@ -299,6 +303,13 @@ The animal sprites are 284 px source images. They are scaled down once at load t
 - S4 (reproducibility): replaying a saved generation with its saved seeds reproduces the training results, tick for tick.
 - S5 (deliverables): the repo contains the trained `best.npz`, the milestone videos, the charts, and the reveal.js presentation.
 
+Measured in S6 on the reference run (`reference/`, §7):
+
+- S1: met. From generation 0 to generation 299, the mean lifetime grows ×3.79 for the bird (19.9 s to 75.5 s), ×3.53 for the rabbit (22.0 s to 77.7 s) and ×3.45 for the mouse (30.5 s to 105.1 s). Run seed 1 also meets it with the same configuration; its weakest result is ×3.51.
+- S2: met. The user watched the reference run's `best` and `dumb` levels and its best mix, and saw the trained critters flee the foxes, unlike those of generation 0.
+- S3: met. Training took 12.7 minutes for 300 generations on an Apple M5 Max, 2.55 s per round on average. One round of generation 299, which runs to the 180 s tick cap, takes 2.6 to 2.8 s.
+- S4: met. The `best` level, replayed with its saved round seed, reproduces its saved results (`tests/test_reference.py` checks it). Training again with the same command rebuilds the same run, byte for byte.
+
 ## 12. Risks and mitigations
 
 | Risk | Mitigation |
@@ -306,13 +317,15 @@ The animal sprites are 284 px source images. They are scaled down once at load t
 | Balance is off: foxes catch everyone, or nobody | All parameters live in config; S6 is a dedicated tuning slice. |
 | One species dominates, or another always dies first | Species trade-offs are tuned in S6; each species is ranked only against itself, so a weak species still evolves. |
 | Lucky spawns reward bad brains | Central spawn, foxes from the corners after a grace period, top-K parent pool, elites re-tested every round, optional multiple rounds per generation. |
-| Rounds never end once critters get good | Tick cap of 2700. |
+| Rounds never end once critters get good | Tick cap of 5400 (180 s). |
 | Critters merge into one body | Soft collision and the nearest-critter sensor. |
 | Foxes merge into one pack | Fox soft collision; S6 can make each fox pick a different target if needed. |
 | Training is too slow in pure Python | Fully vectorized numpy tick, no per-critter Python loops; profile in S4. |
 
-## 13. Open questions
+## 13. Questions decided in S6
 
-- Should difficulty grow over generations (for example, more foxes every 50 generations)? Default: no, fixed difficulty.
-- Should foxes have a turn-rate limit, which makes dodging possible at close range? Default: no; revisit in S6 if critters cannot learn to escape.
-- How many rounds per generation? Default: 1; S6 decides by looking at how noisy the fitness curves are.
+- **Difficulty over generations: fixed.** Criterion S1 compares generation 0 with the final generation on the same farm, and the skill levels are picked from a fitness curve that assumes a fixed farm.
+- **Fox turn-rate limit: none.** A limit of 0.1 rad per tick did not help the birds learn to escape, which was the reason to consider it. The birds needed a larger energy reserve instead (15 s rather than 10 s). The limit stays available as `foxes.max_turn`, off by default.
+- **Rounds per generation: 1.** Two rounds per generation made learning more reliable, but doubled the training time. The larger bird reserve gave the same reliability with one round.
+- **Scarcer food late in the round: no.** The field fills with apples late in the round, because fewer critters are left to eat them. A lower apple cap stopped the field from filling, but it did not make hunger matter late in the round. The survivors still live or die by escaping the foxes. The cap stays at 200.
+- **New foxes during the round: yes, one every 20 s.** As the critters learned to escape, about a third of them lived to the 180 s tick cap, and the better they got, the longer the rounds would go on. A new fox now comes in through a corner every 20 s. With it, the mouse, the slowest species, no longer learned enough (×2.56 instead of ×3), so its speed went from 5.75 to 6.25, still below the rabbit's. Most rounds of a trained generation still reach the 180 s cap, but with about 1 critter in 11 alive instead of 1 in 3. Older runs, saved before this rule, still play without new foxes.

@@ -1,4 +1,5 @@
 import csv
+import shutil
 from datetime import datetime
 
 import numpy as np
@@ -13,7 +14,16 @@ from farm.config import (
     RoundConfig,
 )
 from farm.evolution import FarmEnvironment, breed, ranking, train
-from farm.runs import LEVELS, RunExistsError, RunWriter, check_name, load_run, run_dir_name
+from farm.levels import write_levels
+from farm.runs import (
+    LEVELS,
+    RunExistsError,
+    RunWriter,
+    check_name,
+    describe_generations,
+    load_run,
+    run_dir_name,
+)
 from farm.sim.critters import random_population
 from farm.sim.round import Outcome, play_round
 from tests.test_evolution import SMALL
@@ -191,6 +201,55 @@ def test_loading_a_saved_generation(tmp_path):
     for name in second.names:
         assert np.array_equal(second.genomes[name], expected[name])
     assert second.round_seeds.tolist() != first.round_seeds.tolist()
+
+
+def run_kept_as_levels(tmp_path):
+    """A run of 4 generations with the levels 0, 1, 1, 3 and 3, and no `generations/`."""
+    run, _, _ = train_small(tmp_path, generations=4)
+    write_levels(run, (0, 1, 1, 3, 3))
+    before = {g: run.generation(g) for g in range(4)}
+    shutil.rmtree(run.path / "generations")
+    return run, before
+
+
+def test_a_generation_kept_only_as_a_level(tmp_path):
+    run, before = run_kept_as_levels(tmp_path)
+    assert run.generations_saved == []
+    assert run.available_generations() == [0, 1, 3]
+    kept, expected = run.generation(3), before[3]
+    assert kept.generation == 3 and kept.names == expected.names
+    for field in ("round_seeds", "ticks_alive", "apples_eaten", "outcome"):
+        assert np.array_equal(getattr(kept, field), getattr(expected, field))
+    for name in kept.names:
+        assert np.array_equal(kept.genomes[name], expected.genomes[name])
+        assert np.array_equal(kept.fitness[name], expected.fitness[name])
+
+
+def test_a_generation_kept_nowhere(tmp_path):
+    run, _ = run_kept_as_levels(tmp_path)
+    assert 2 not in run.available_generations()
+    with pytest.raises(FileNotFoundError):
+        run.generation(2)
+
+
+def test_available_generations_of_a_whole_run(tmp_path):
+    run, _, _ = train_small(tmp_path, generations=3)
+    assert run.available_generations() == run.generations_saved == [0, 1, 2]
+
+
+@pytest.mark.parametrize(
+    ("generations", "text"),
+    [
+        (list(range(50)), "0 to 49"),
+        ([0, 18, 25, 40, 49], "0, 18, 25, 40, 49"),
+        ([*range(11), 18], "0 to 10, 18"),
+        ([3, 4], "3, 4"),
+        ([7], "7"),
+        ([], "none"),
+    ],
+)
+def test_describing_generations(generations, text):
+    assert describe_generations(generations) == text
 
 
 def test_same_brains_as_the_random_mode_in_a_run(tmp_path):

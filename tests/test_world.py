@@ -65,38 +65,40 @@ def test_apples_stay_inside_the_fence():
 
 
 def test_no_spawn_between_spawn_ticks():
-    assert step(make_world(), 3).apple_count == 70
+    world = make_world(spawn_interval_ticks=4)
+    assert step(world, 3).apple_count == 70
+    assert step(world, 1).apple_count == 71
 
 
 def test_spawn_schedule():
     world = make_world()
-    step(world, 4)
+    step(world, 1)
     assert world.apple_count == 71
-    step(world, 56)
-    assert world.apple_count == 85
+    step(world, 59)
+    assert world.apple_count == 130
 
 
 def test_reaching_the_cap():
-    assert step(make_world(), 300).apple_count == 110
+    assert step(make_world(), 300).apple_count == 200
 
 
 def test_removal_frees_room():
-    world = step(make_world(), 160)
-    assert world.apple_count == 110
+    world = step(make_world(), 130)
+    assert world.apple_count == 200
     world.remove_apples(np.flatnonzero(world.apple_active)[:3])
-    assert world.apple_count == 107
-    step(world, 3)  # ticks 161..163: no spawn tick yet
-    assert world.apple_count == 107
+    assert world.apple_count == 197
+    step(world, 1)  # tick 131 is the next spawn tick
+    assert world.apple_count == 198
 
 
 def test_skipped_spawns_are_not_queued():
-    world = step(make_world(), 300)  # full since tick 160: 35 spawns skipped
+    world = step(make_world(), 300)  # full since tick 130: 170 spawns skipped
     world.remove_apples(np.flatnonzero(world.apple_active)[:1])
-    step(world, 4)  # tick 304 is the next spawn tick
-    assert world.apple_count == 110
+    step(world, 1)
+    assert world.apple_count == 200
     world.remove_apples(np.flatnonzero(world.apple_active)[:5])
-    step(world, 4)
-    assert world.apple_count == 106
+    step(world, 1)
+    assert world.apple_count == 196
 
 
 def test_apples_may_appear_in_the_courtyard():
@@ -109,7 +111,7 @@ def test_apples_may_appear_in_the_courtyard():
         & (pos[:, 1] > court.top)
         & (pos[:, 1] < court.bottom)
     )
-    # 110 uniform apples, courtyard is ~10% of the area: at least one lands there.
+    # 200 uniform apples, courtyard is ~10% of the area: at least one lands there.
     assert in_court.any()
 
 

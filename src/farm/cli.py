@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from farm.config import FarmConfig
+from farm.config import ConfigError, FarmConfig, with_overrides
 from farm.runs import LEVELS
 
 WATCH_KEYS = (
@@ -53,6 +53,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     train.add_argument("--seed", type=int, default=0, help="run seed (default: 0)")
     train.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        type=_override,
+        default=[],
+        metavar="PARAM=VALUE",
+        help="change one configuration parameter for this run, such as foxes.speed=4.0 or "
+        "critters.species.mouse.max_energy_s=20; repeat it for more (the last one wins)",
+    )
+    train.add_argument(
         "--runs-dir",
         type=Path,
         default=Path("runs"),
@@ -73,6 +83,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="the generations of dumb, medium, ok, good and best, by hand; 'last' names the "
         "last saved generation (default: chosen from the learning progress)",
     )
+
+    evaluate = commands.add_parser(
+        "eval",
+        help="measure how long the critters of some generations live, on fixed evaluation "
+        "rounds, and check success criterion S1",
+    )
+    evaluate.add_argument("--run", type=Path, required=True, help="run directory")
+    evaluate.add_argument(
+        "--gens",
+        type=_generation_list,
+        default=[0, "last"],
+        metavar="A,B,...",
+        help="generations to evaluate, comma-separated, each a number or 'last'; the "
+        "improvement compares the first and the last (default: 0,last)",
+    )
+    evaluate.add_argument(
+        "--seeds",
+        type=_positive_int,
+        default=10,
+        help="evaluation rounds per generation, the same seeds for every run (default: 10)",
+    )
+    evaluate.add_argument("--out", type=Path, default=None, help="also write the rows as CSV")
+
+    for command_parser in commands.choices.values():
+        command_parser.set_defaults(command_parser=command_parser)
     return parser
 
 
@@ -84,9 +119,16 @@ def main(argv: list[str] | None = None) -> int:
     config = FarmConfig()
 
     if args.command == "train":
+        try:
+            config = with_overrides(config, dict(args.overrides))
+            config.check_trainable()
+        except ConfigError as error:
+            args.command_parser.error(f"argument --set: {error}")
         return _train(config, args)
     if args.command == "levels":
         return _levels(args)
+    if args.command == "eval":
+        return _eval(args)
 
     from farm.replay import ReplayError
 
@@ -172,6 +214,33 @@ def _levels(args: argparse.Namespace) -> int:
     return 0
 
 
+def _eval(args: argparse.Namespace) -> int:
+    from farm import evaluation as ev
+    from farm.runs import NotARunError, load_run
+
+    try:
+        run = load_run(args.run)
+        generations = ev.resolve_generations(run, args.gens)
+    except (NotARunError, ev.EvaluationError) as error:
+        print(f"farm: error: {error}", file=sys.stderr)
+        return 1
+    ticks_per_second = run.config.world.ticks_per_second
+    for line in ev.header_lines(run, args.seeds):
+        _print_now(line)
+    rows = []
+    for generation in generations:
+        found = ev.evaluate_generation(run, generation, args.seeds)
+        rows.extend(found)
+        for row in found:
+            _print_now(ev.row_line(row, ticks_per_second))
+    for line in ev.improvement_lines(ev.improvements(rows)):
+        print(line)
+    if args.out is not None:
+        ev.write_csv(args.out, rows)
+        print(f"wrote {args.out}")
+    return 0
+
+
 def _print_now(line: str) -> None:
     print(line, flush=True)
 
@@ -254,6 +323,19 @@ def _level_generations(text: str) -> list[int | str]:
     if len(values) != 5:
         raise argparse.ArgumentTypeError(f"needs 5 generations, got {len(values)}: {text}")
     return [v if v == "last" else _non_negative_int(v) for v in values]
+
+
+def _override(text: str) -> tuple[str, str]:
+    """`PARAM=VALUE`, split at the first `=`."""
+    param, equals, value = text.partition("=")
+    if not equals or not param.strip():
+        raise argparse.ArgumentTypeError(f"expected PARAM=VALUE, got {text!r}")
+    return param.strip(), value
+
+
+def _generation_list(text: str) -> list[int | str]:
+    """Comma-separated generations, each a number or `last`."""
+    return [_generation(v.strip()) for v in text.split(",")]
 
 
 def _non_negative_int(text: str) -> int:

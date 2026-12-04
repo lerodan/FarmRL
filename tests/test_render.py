@@ -80,8 +80,8 @@ def test_hud_reads_the_world(renderer):
         world.step()
     from farm.render.frame import hud_text
 
-    assert hud_text(world.tick, world.seconds, world.apple_count, 110) == (
-        "tick 60 · 2.0 s · apples 85/110"
+    assert hud_text(world.tick, world.seconds, world.apple_count, 200) == (
+        "tick 60 · 2.0 s · apples 130/200"
     )
 
 
@@ -359,7 +359,7 @@ def test_hud_says_when_the_round_is_over(renderer, monkeypatch):
     renderer.render(critter_world(per_species=1))  # 1 per species: over at tick 0
     renderer.render(World(FarmConfig(), seed=0))
     assert texts[0].endswith(" · starved 0 · caught 0 · round over: few critters left")
-    assert texts[1] == "tick 0 · 0.0 s · apples 70/110"
+    assert texts[1] == "tick 0 · 0.0 s · apples 70/200"
 
 
 # --- frames stay opaque on a window with an alpha channel (macOS) ---

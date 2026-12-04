@@ -19,7 +19,14 @@ import numpy as np
 
 from farm.config import FarmConfig
 from farm.evolution import ranking
-from farm.runs import LEVELS, NotARunError, Run, SavedGeneration, load_run
+from farm.runs import (
+    LEVELS,
+    NotARunError,
+    Run,
+    SavedGeneration,
+    describe_generations,
+    load_run,
+)
 from farm.sim.critters import random_population
 from farm.sim.world import World
 
@@ -81,15 +88,21 @@ def open_run(path: Path) -> Run:
 
 
 def generation(run: Run, number: int | str, seed: int | None = None) -> Replay:
-    """Generation `number` of the run, or its last saved generation for `"last"`."""
-    saved = run.generations_saved
+    """Generation `number` of the run, or its last available generation for `"last"`.
+
+    A generation is available from its file in `generations/` or, when that folder is gone,
+    from a level file that holds it.
+    """
+    available = run.available_generations()
     if number == "last":
-        if not saved:
+        if not available:
             raise ReplayError(f"no generation is saved in {run.path}")
-        number = saved[-1]
-    if number not in saved:
-        where = f"saved: {saved[0]} to {saved[-1]}" if saved else "none is saved"
-        raise ReplayError(f"generation {number} is not saved in {run.path} ({where})")
+        number = available[-1]
+    if number not in available:
+        raise ReplayError(
+            f"generation {number} is not saved in {run.path} "
+            f"(available: {describe_generations(available)})"
+        )
     return _from_saved(run, run.generation(number), f"gen {number}", seed)
 
 

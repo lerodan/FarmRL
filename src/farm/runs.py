@@ -171,8 +171,33 @@ class Run:
         files = sorted((self.path / "generations").glob("gen_*.npz"))
         return [int(f.stem.removeprefix("gen_")) for f in files]
 
+    def available_generations(self) -> list[int]:
+        """Generations that can be read: those in `generations/`, and those a level file holds.
+
+        A run whose `generations/` folder was deleted keeps the generations of its levels.
+        """
+        return sorted(set(self.generations_saved) | set(self._level_generations().values()))
+
     def generation(self, generation: int) -> SavedGeneration:
-        return load_generation_file(self.path / "generations" / generation_file(generation))
+        """A generation, from its file in `generations/` or, when that file is gone, from the
+        first level file that holds it (FileNotFoundError if neither exists)."""
+        path = self.path / "generations" / generation_file(generation)
+        if not path.is_file():
+            for name, held in self._level_generations().items():
+                if held == generation:
+                    path = self.level_path(name)
+                    break
+        return load_generation_file(path)
+
+    def _level_generations(self) -> dict[str, int]:
+        """The generation each level file holds, by level name, for the level files present."""
+        held = {}
+        for name in LEVELS:
+            path = self.level_path(name)
+            if path.is_file():
+                with np.load(path) as data:
+                    held[name] = int(data["generation"])
+        return held
 
     def level_path(self, name: str) -> Path:
         return self.path / "levels" / level_file(name)
@@ -204,6 +229,26 @@ class Run:
                 genomes={n: data[f"genomes_{n}"] for n in names},
                 fitness={n: data[f"fitness_{n}"] for n in names},
             )
+
+
+def describe_generations(generations: Sequence[int]) -> str:
+    """Sorted generation numbers in a few words: `0 to 49`, `0, 18, 25` or `0 to 10, 18`.
+
+    Three or more consecutive numbers collapse into a range.
+    """
+    if not generations:
+        return "none"
+    parts, start = [], 0
+    for i in range(1, len(generations) + 1):
+        if i < len(generations) and generations[i] == generations[i - 1] + 1:
+            continue
+        first, last = generations[start], generations[i - 1]
+        if last - first >= 2:
+            parts.append(f"{first} to {last}")
+        else:
+            parts.extend(str(g) for g in generations[start:i])
+        start = i
+    return ", ".join(parts)
 
 
 def load_generation_file(path: Path) -> SavedGeneration:

@@ -107,7 +107,7 @@ def test_no_genomes():
     assert world.critters is None
     for _ in range(60):
         world.step()
-    assert world.apple_count == 85
+    assert world.apple_count == 130
 
 
 # --- 3.1 spawning in the courtyard ---
@@ -199,7 +199,7 @@ def test_speed_follows_the_species():
     world = placed_world(config, constant_genomes(config, throttle=SATURATED), FAR_APART)
     world.step()
     moved = world.critters.pos[:, 0] - np.array([x for x, _, _ in FAR_APART])
-    assert moved == pytest.approx([8.0, 6.75, 5.75])
+    assert moved == pytest.approx([8.0, 6.75, 6.25])
 
 
 def test_driving_into_the_fence():
@@ -406,7 +406,7 @@ def test_starving_without_food():
         world.step()
     critters = world.critters
     assert not critters.alive.any()
-    assert critters.death_tick.tolist() == [300] * 40 + [600] * 40 + [1050] * 40
+    assert critters.death_tick.tolist() == [450] * 40 + [600] * 40 + [1050] * 40
     assert np.all(critters.death_cause == DeathCause.STARVED)
 
 
@@ -419,7 +419,7 @@ def test_eating_just_in_time():
     record = world.critters.record(0)
     assert record.alive
     assert record.apples_eaten == 1
-    assert world.critters.energy[0] == 1 + 120 - 1
+    assert world.critters.energy[0] == 1 + 180 - 1
 
 
 def test_after_starving():
@@ -428,11 +428,11 @@ def test_after_starving():
     genomes["bird"][:, -2] = SATURATED  # the bird circles while it lives
     genomes["bird"][:, -1] = 0.0
     world = placed_world(config, genomes, [(1000, 680, EAST), (1000, 600, EAST), (1000, 750, EAST)])
-    for _ in range(299):
+    for _ in range(449):
         world.step()
     before = world.critters.pos[0].copy()
     world.step()
-    assert world.critters.record(0).death_tick == 300
+    assert world.critters.record(0).death_tick == 450
     assert not np.array_equal(world.critters.pos[0], before)  # it moved on its last tick
     where_it_died = world.critters.pos[0].copy()
     for _ in range(30):
@@ -445,15 +445,15 @@ def test_after_starving():
 def test_record_of_a_starved_critter():
     config = small_config()
     world = placed_world(config, constant_genomes(config, throttle=-SATURATED), FAR_APART)
-    for tick in range(1, 601):
-        if tick in (151, 301):
+    for tick in range(1, 901):
+        if tick in (301, 451):
             put_apple(world, 1000, 600)
         world.step()
     record = world.critters.record(0)
     assert record.species == "bird"
     assert not record.alive
     assert record.apples_eaten == 2
-    assert record.death_tick == 540
+    assert record.death_tick == 810
     assert record.death_cause is DeathCause.STARVED
     assert record.energy_s == 0.0
 

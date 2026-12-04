@@ -131,10 +131,12 @@ S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result conv
 **Goal:** Tune the parameters until learning is clear and measurable for every species, then produce the reference run.
 
 **Delivers**
-- `farm eval --run <dir> --gens 0,<last> --seeds 10`: mean lifetime, apples eaten and deaths by cause, per species and generation, on fixed evaluation seeds.
-- Tuned defaults (species trade-offs, fox count and speed, apple rate, mutation) committed to config, with a short note in the change's design on what was tried.
-- Decisions on the PRD's open questions (difficulty curve, fox turn limit, rounds per generation).
-- One reference run of about 300 generations, whose `config.json`, `best.npz`, `metrics.csv` and `levels/` are kept for the presentation.
+- `farm eval --run <dir> [--gens 0,last] [--seeds 10] [--out eval.csv]`: mean lifetime, apples eaten, deaths by cause and round length, per species and generation, on 10 fixed evaluation seeds, with the improvement and a criterion S1 line.
+- `farm train --set PARAM=VALUE` changes any configuration parameter for one run, so experiments need no code change.
+- A generation kept only as a level file can still be watched and evaluated by its number.
+- Tuned defaults committed to config: a 180 s tick cap, an apple every tick up to 200, foxes at 4.5 px/tick, and a bird with 6 s per apple and a 15 s reserve. The change's design keeps the log of every experiment.
+- Decisions on the PRD's open questions: fixed difficulty, no fox turn limit, 1 round per generation.
+- The reference run in `reference/`: 300 generations trained with the defaults, with its `config.json`, `metrics.csv`, `best.npz`, `levels/` and `eval.csv`. Tests check that it still matches the code.
 
 **Done when**
 - The reference run meets PRD success criterion S1 for every species (final mean lifetime ≥ 3× generation 0, on 10 seeds).

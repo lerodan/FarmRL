@@ -5,7 +5,7 @@ A neuroevolution proof of concept. Critters of three species live on a fenced fa
 - What the POC must do and why: [docs/PRD.md](docs/PRD.md)
 - Delivery order, slice by slice: [docs/SLICES.md](docs/SLICES.md)
 
-Current state: slice S5. Critters of three species sense, think with neural networks, move, eat, starve and get caught by four scripted foxes. A round ends on its own and scores each critter by how long it lived, and `farm train` evolves the networks over generations, one genetic algorithm per species. Any saved generation, or one of a run's five skill levels, can be replayed in a window, with stars over the elites and the highlighted critter's sensor lines.
+Current state: slice S6. Critters of three species sense, think with neural networks, move, eat, starve and get caught by scripted foxes, four at first and one more every 20 seconds. A round ends on its own and scores each critter by how long it lived, and `farm train` evolves the networks over generations, one genetic algorithm per species. Any saved generation, or one of a run's five skill levels, can be replayed in a window, with stars over the elites and the highlighted critter's sensor lines. `farm eval` measures how much longer evolved critters live, on rounds that training never plays. The farm's parameters are tuned so that every species learns: in the [reference run](#the-reference-run) kept in `reference/`, critters of generation 299 live 3.4 to 3.8 times longer than those of generation 0.
 
 ## Setup
 
@@ -24,7 +24,7 @@ uv run farm watch --empty
 uv run farm watch --empty --seed 7 --scale 0.5
 ```
 
-Watch one round with 120 critters (40 birds, 40 rabbits, 40 mice) with random generation-0 brains. Four foxes wait in the corner openings for 3 seconds, then walk in and chase the nearest critter; after each catch a fox rests for one second. The critters wander, bump into each other, and some eat, but most starve or get caught: nobody has evolved yet. The round ends when every species is down to 2 critters or fewer, or after 90 simulated seconds (2700 ticks); the window then stops on the last frame until you close it. The HUD shows the tick, the apples, the critters alive per species, the deaths by cause, and why the round ended. One critter is highlighted, with lines to what its sensors read (see [Watching a run](#watching-a-run) for the keys):
+Watch one round with 120 critters (40 birds, 40 rabbits, 40 mice) with random generation-0 brains. Four foxes wait in the corner openings for 3 seconds, then walk in and chase the nearest critter; after each catch a fox rests for one second. Every 20 seconds after that, one more fox comes in through the next corner, so the farm gets more dangerous as the round goes on. The critters wander, bump into each other, and some eat, but most starve or get caught: nobody has evolved yet. The round ends when every species is down to 2 critters or fewer, or after 180 simulated seconds (5400 ticks); the window then stops on the last frame until you close it. The HUD shows the tick, the apples, the critters alive per species, the deaths by cause, and why the round ended. One critter is highlighted, with lines to what its sensors read (see [Watching a run](#watching-a-run) for the keys):
 
 ```sh
 uv run farm watch --random
@@ -52,8 +52,17 @@ uv run farm train --generations 300 --name long --seed 3
 It prints one line per species per generation, then the time per round:
 
 ```text
-gen    0  bird    best  1114.0  mean   387.2  median   300.0  apples  1.52  caught   5  starved  34  ticks  1114
+gen    0  bird    best  1425.0  mean   615.2  median   529.0  apples  4.25  caught  16  starved  22  ticks  1425
 ```
+
+`--set PARAM=VALUE` changes one configuration parameter for that run, by section and name, or for a species by its name; repeat it for more. The run's `config.json` records the values, so replays and evaluations of the run use them too:
+
+```sh
+uv run farm train --generations 100 --name slow-foxes --set foxes.speed=4.0 --set foxes.count=3
+uv run farm train --generations 100 --name hungry --set critters.species.mouse.max_energy_s=20
+```
+
+The parameters and their defaults are in `src/farm/config.py`. An unknown parameter or an invalid value is a usage error, and no run directory is created.
 
 `best`, `mean` and `median` are the species' fitness (ticks alive); `apples` is the mean apples eaten per critter; `caught` and `starved` count the deaths by cause; `ticks` is the round length. Generation 0 uses the same brains as `farm watch --random --seed <seed>`, and the same seed always produces the same run. Ctrl+C stops a run; every finished generation stays saved.
 
@@ -98,6 +107,8 @@ uv run farm levels --run runs/20261202-143005_first
 uv run farm levels --run runs/20261202-143005_first --gens 0,5,12,30,last
 ```
 
+A run whose `generations/` folder was deleted still has the generations its levels hold: `--gen 0`, `--gen last` and `farm eval` read them from `levels/`.
+
 ## Watching a run
 
 Replay any saved generation of a run, with the run's own configuration. By default it plays the generation's saved round seed: exactly the round it was scored on in training, with the same deaths at the same ticks. `--seed` plays the same brains in another round:
@@ -136,6 +147,81 @@ What the window shows:
 uv run farm snapshot --run runs/20261202-143005_first --gen last --ticks 300 --out out/last.png
 ```
 
+## Evaluating a run
+
+Measure how long the critters of some generations live, on rounds that training never plays (success criterion S1 in PRD §11). Each listed generation plays alone on the farm, with all of its genomes and the run's configuration, one round per evaluation seed. The evaluation seeds are the same for every run, so runs can be compared:
+
+```sh
+uv run farm eval --run runs/20261202-143005_first
+uv run farm eval --run runs/20261202-143005_first --gens 0,25,last --seeds 20 --out out/eval.csv
+```
+
+`--gens` lists the generations, each a number or `last` (default `0,last`); `--seeds` sets the rounds per generation (default 10). It prints one row per generation per species, as each generation finishes, then the improvement of each species from the first listed generation to the last:
+
+```text
+eval: runs/20261202-190544_s4-check, 10 seeds
+ gen  species   life (s)       apples  caught  starved  alive  round (s)
+   0  bird       11.9 ± 0.6      1.34     7.5     32.4    0.1       45.5
+   0  rabbit     20.5 ± 1.3      1.52    19.8     19.1    1.1       45.5
+   0  mouse      26.5 ± 1.3      1.39    34.8      3.4    1.8       45.5
+  49  bird       15.6 ± 1.2      4.24    18.5     21.4    0.1       89.4
+  49  rabbit     24.7 ± 2.8      3.44    28.4     11.1    0.5       89.4
+  49  mouse      52.8 ± 4.7      6.62    20.2     11.5    8.3       89.4
+improvement, gen 0 to 49 (criterion S1: ×3 for every species):
+  bird    ×1.31  not met
+  rabbit  ×1.21  not met
+  mouse   ×2.00  not met
+criterion S1: not met for bird, rabbit, mouse
+```
+
+`life` is the mean lifetime of the species' critters over every round, ± its spread across rounds; `apples` is apples eaten per critter; `caught`, `starved` and `alive` count critters per round by how their round ended; `round` is the round length. `--out` also writes the rows as CSV, with times in ticks.
+
+## The reference run
+
+`reference/` keeps one run of 300 generations, trained with the default configuration and run seed 0: its `config.json`, `metrics.csv`, `best.npz` and five skill levels, plus `eval.csv` from `farm eval`. It does not keep the `generations/` folder (about 45 MB). The brain view, the videos, the charts and the presentation start from this run.
+
+Watch it like any run:
+
+```sh
+uv run farm watch --run reference --level best
+uv run farm watch --run reference --level dumb
+uv run farm watch --run reference --best
+```
+
+Its levels are generations 0, 15, 50, 124 and 299, so `--gen` takes those numbers or `last`.
+
+Its evaluation, `reference/eval.csv`, meets criterion S1 for every species:
+
+```text
+eval: reference, 10 seeds
+ gen  species   life (s)       apples  caught  starved  alive  round (s)
+   0  bird       19.9 ± 1.2      4.32    18.3     21.3    0.4       47.4
+   0  rabbit     22.0 ± 1.0      3.30    23.2     16.3    0.5       47.4
+   0  mouse      30.5 ± 1.6      3.33    34.0      4.0    2.0       47.4
+ 299  bird       75.5 ± 10.7    43.70    27.1     11.0    1.9      180.0
+ 299  rabbit     77.7 ± 10.7    27.01    30.4      7.4    2.2      180.0
+ 299  mouse     105.1 ± 9.4     24.38    22.4     10.5    7.1      180.0
+improvement, gen 0 to 299 (criterion S1: ×3 for every species):
+  bird    ×3.79  met
+  rabbit  ×3.53  met
+  mouse   ×3.45  met
+criterion S1: met for every species
+```
+
+Generation 0's round ends after 47 s, when almost every critter is dead. In generation 299 a bird eats 44 apples instead of 4. By 180 s twelve foxes are on the farm, and about 11 of the 120 critters are still alive when the round reaches its cap.
+
+To train it again, run the commands below and copy the files into `reference/`. Training takes about 13 minutes on an Apple M5 Max (2.55 s per round), and the evaluation about 40 s. The same commands rebuild the same run, byte for byte, including its `generations/` folder if you want to watch other generations.
+
+```sh
+uv run farm train --generations 300 --name reference
+d=$(ls -d runs/*_reference | tail -1)
+uv run farm eval --run $d --out $d/eval.csv
+cp $d/config.json $d/metrics.csv $d/best.npz $d/eval.csv reference/
+cp $d/levels/*.npz reference/levels/
+```
+
+`tests/test_reference.py` checks that `reference/` still matches the code: its configuration equals the defaults, its `best` level replays to its saved results, and its evaluation meets criterion S1. When a change alters the defaults or the simulation, those tests fail: train the reference run again.
+
 ## Development
 
 ```sh
@@ -155,6 +241,7 @@ Code layout:
 | `src/farm/evolution.py` | The evolution loop: the farm as an environment, round seeds, breeding each species |
 | `src/farm/runs.py` | The run directory: writing it after each generation, and loading it back |
 | `src/farm/levels.py` | Choosing a run's five skill levels and saving them in `levels/` |
+| `src/farm/evaluation.py` | `farm eval`: the evaluation seeds, playing generations on them, the improvement and criterion S1 |
 | `src/farm/replay.py` | What a window or snapshot plays: a generation, a level, the best mix, random brains or the empty farm, with its elites and rank order |
 | `src/farm/app.py` | The watch window with its playback keys, and headless snapshots |
 | `src/farm/cli.py` | The `farm` command |

@@ -6,6 +6,7 @@ import pytest
 from farm import replay
 from farm.config import CritterConfig, EvolutionConfig, FarmConfig, FoxConfig, RoundConfig
 from farm.evolution import train
+from farm.levels import write_levels
 from farm.runs import LEVELS, load_run
 from farm.sim.critters import DeathCause
 from farm.sim.round import round_result
@@ -146,8 +147,37 @@ def test_not_a_run_directory(tmp_path):
 
 
 def test_generation_not_saved(run):
-    with pytest.raises(replay.ReplayError, match=r"generation 80 .*saved: 0 to 2"):
+    with pytest.raises(replay.ReplayError, match=r"generation 80 .*available: 0 to 2\)"):
         replay.generation(run, 80)
+
+
+def without_generation_files(run, tmp_path, levels=None):
+    """A copy of `run` whose `generations/` folder is deleted, after writing `levels` if given."""
+    copy = tmp_path / "copy"
+    shutil.copytree(run.path, copy)
+    if levels is not None:
+        write_levels(load_run(copy), levels)
+    shutil.rmtree(copy / "generations")
+    return load_run(copy)
+
+
+def test_a_run_without_its_generation_files(run, tmp_path):
+    before = replay.generation(run, "last")
+    kept = without_generation_files(run, tmp_path)
+    after = replay.generation(kept, "last")
+    assert after.label == "gen 2" and after.seed == before.seed
+    for name in run.config.critters.names:
+        assert np.array_equal(after.genomes[name], before.genomes[name])
+    assert np.array_equal(after.elite, before.elite)
+    assert np.array_equal(after.rank, before.rank)
+    assert_reproduces(play(after), run.generation(2))
+
+
+def test_generation_not_kept(run, tmp_path):
+    kept = without_generation_files(run, tmp_path, levels=(0, 0, 2, 2, 2))
+    assert replay.generation(kept, 0).label == "gen 0"
+    with pytest.raises(replay.ReplayError, match=r"generation 1 .*available: 0, 2\)"):
+        replay.generation(kept, 1)
 
 
 def test_levels_not_written(run, tmp_path):

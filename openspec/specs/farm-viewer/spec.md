@@ -7,11 +7,11 @@ Defines the `farm` command-line program and what it shows on screen or writes to
 ## Requirements
 
 ### Requirement: Command-line program
-The project SHALL install a `farm` command with subcommands. It SHALL offer `watch`, `snapshot`, `train` and `levels`.
+The project SHALL install a `farm` command with subcommands. It SHALL offer `watch`, `snapshot`, `train`, `levels` and `eval`.
 
 #### Scenario: Help lists the subcommands
 - **WHEN** the user runs `farm --help`
-- **THEN** the output lists the `watch`, `snapshot`, `train` and `levels` subcommands and exits with status 0
+- **THEN** the output lists the `watch`, `snapshot`, `train`, `levels` and `eval` subcommands and exits with status 0
 
 ### Requirement: Watch the empty farm
 `farm watch --empty` SHALL open a window that runs the farm with apples only, at 30 ticks per second of real time, one tick per frame, until the user closes the window or presses Esc. `--seed N` SHALL select the round seed; the default seed is 0.
@@ -140,8 +140,8 @@ The frame SHALL show a small HUD with the current tick, the simulated time in se
 - **THEN** no window opens, `frame.png` is a 2150 × 1200 PNG showing the farm, its critters and the foxes at tick 90, and the program exits with status 0
 
 #### Scenario: Snapshot past the end of the round
-- **WHEN** the user runs `farm snapshot --random --ticks 5000 --out frame.png`
-- **THEN** `frame.png` shows the farm at the tick the round ended, at or before tick 2700, and the program exits with status 0
+- **WHEN** the user runs `farm snapshot --random --ticks 6000 --out frame.png`
+- **THEN** `frame.png` shows the farm at the tick the round ended, at or before tick 5400, and the program exits with status 0
 
 ### Requirement: Missing assets
 If an asset file the renderer needs is missing, the program SHALL stop with an error that names the missing file.

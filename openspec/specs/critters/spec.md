@@ -7,7 +7,7 @@ Defines the critters' bodies and lives on the farm: the three species and their 
 ## Requirements
 
 ### Requirement: Three species
-The farm SHALL have three species with these defaults. Bird: speed 8.0 units per tick, 4 s of energy per apple, a 10 s maximum reserve. Rabbit: 6.75, 8 s, 20 s. Mouse: 5.75, 15 s, 35 s. All species SHALL share a body radius of 14 units, a maximum turn rate of 0.2 rad per tick, and 40 critters per species.
+The farm SHALL have three species with these defaults. Bird: speed 8.0 units per tick, 6 s of energy per apple, a 15 s maximum reserve. Rabbit: 6.75, 8 s, 20 s. Mouse: 6.25, 15 s, 35 s. All species SHALL share a body radius of 14 units, a maximum turn rate of 0.2 rad per tick, and 40 critters per species.
 
 #### Scenario: Default species
 - **WHEN** the default configuration is created
@@ -64,7 +64,7 @@ Each tick, a living critter SHALL first turn by its turn output times the maximu
 
 #### Scenario: Speed follows the species
 - **WHEN** a bird, a rabbit and a mouse get throttle output 1 for one tick
-- **THEN** they move 8.0, 6.75 and 5.75 units
+- **THEN** they move 8.0, 6.75 and 6.25 units
 
 ### Requirement: Staying inside the fence
 A critter's body SHALL stay entirely inside the fence: its center SHALL stay at least one body radius away from the edges of the area inside the fence, x from 64 to 2086 and y from 64 to 1136 by default. A critter that moves into the fence SHALL stop at it, keep its heading, and move freely along it.
@@ -133,21 +133,21 @@ Energy SHALL be measured in seconds of life left and SHALL drop by one second pe
 
 #### Scenario: Starving without food
 - **WHEN** a world runs with critters that never eat
-- **THEN** every bird starves at tick 300, every rabbit at tick 600, and every mouse at tick 1050
+- **THEN** every bird starves at tick 450, every rabbit at tick 600, and every mouse at tick 1050
 
 ### Requirement: Dead critters leave the field
 A dead critter SHALL no longer move, eat, collide, or be sensed by other critters. It SHALL stay in the world's records.
 
 #### Scenario: After starving
-- **WHEN** a bird starves at tick 300 and the world runs 30 more ticks
+- **WHEN** a bird starves at tick 450 and the world runs 30 more ticks
 - **THEN** its position does not change, and no other critter's nearest-critter inputs describe it
 
 ### Requirement: Per-critter records
 The world SHALL record, for every critter: its species, whether it is alive, its energy, its count of apples eaten, and, once it dies, the tick and the cause of its death. The cause SHALL be starvation or being caught by a fox.
 
 #### Scenario: Record of a starved critter
-- **WHEN** a bird that ate 2 apples starves at tick 540
-- **THEN** its record shows species bird, not alive, 2 apples eaten, died at tick 540 of starvation
+- **WHEN** a bird that ate 2 apples starves at tick 810
+- **THEN** its record shows species bird, not alive, 2 apples eaten, died at tick 810 of starvation
 
 #### Scenario: Record of a caught critter
 - **WHEN** a mouse that ate 5 apples is caught by a fox at tick 700

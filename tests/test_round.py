@@ -83,7 +83,7 @@ def test_reaching_the_cap():
     while not world.round_over:
         world.step()
     assert world.critters.alive.all()
-    assert world.end_tick == world.tick == 2700
+    assert world.end_tick == world.tick == 5400
     assert world.end_reason is EndReason.TICK_CAP
 
 
@@ -171,7 +171,7 @@ def test_results_are_copies():
 def test_a_generation_0_round():
     config = FarmConfig()
     result = play_round(config, seed=0, genomes=random_population(config, 0))
-    assert 0 < result.end_tick <= 2700
+    assert 0 < result.end_tick <= 5400
     assert len(result) == 120
     assert np.all(result.ticks_alive <= result.end_tick)
     survived = result.outcome == Outcome.SURVIVED

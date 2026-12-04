@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shutil
@@ -66,7 +67,7 @@ def test_writing_a_snapshot(tmp_path):
 def test_help_lists_the_subcommands():
     result = run_farm("--help")
     assert result.returncode == 0
-    for command in ("watch", "snapshot", "train", "levels"):
+    for command in ("watch", "snapshot", "train", "levels", "eval"):
         assert command in result.stdout
 
 
@@ -385,7 +386,7 @@ def test_snapshot_past_the_end_of_the_round(tmp_path, pygame_display):
     config = FarmConfig()
     end_tick = play_round(config, seed=0, genomes=random_population(config, 0)).end_tick
     late, last = tmp_path / "late.png", tmp_path / "last.png"
-    for out, ticks in ((late, 5000), (last, end_tick)):
+    for out, ticks in ((late, 6000), (last, end_tick)):
         result = run_farm("snapshot", "--random", "--ticks", str(ticks), "--out", str(out))
         assert result.returncode == 0, result.stderr
 
@@ -438,9 +439,10 @@ from farm.cli import main
 status = main(["train", "--generations", "1", "--runs-dir", sys.argv[1]])
 (run_dir,) = Path(sys.argv[1]).iterdir()
 levels_status = main(["levels", "--run", str(run_dir)])
+eval_status = main(["eval", "--run", str(run_dir), "--seeds", "1"])
 loaded = sorted(name for name in sys.modules if name.startswith(("pygame", "farm.render")))
-assert not loaded, f"training or levels loaded: {loaded}"
-print("ok", status, levels_status)
+assert not loaded, f"training, levels or eval loaded: {loaded}"
+print("ok", status, levels_status, eval_status)
 """
 
 
@@ -452,7 +454,7 @@ def test_training_never_loads_pygame(tmp_path):
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines()[-1] == "ok 0 0"
+    assert result.stdout.splitlines()[-1] == "ok 0 0 0"
 
 
 def test_ctrl_c_keeps_the_finished_generations(tmp_path):
@@ -542,6 +544,103 @@ def test_levels_of_a_folder_that_is_not_a_run(tmp_path):
     assert result.returncode == 1
     assert "not a run directory" in result.stderr
     assert str(tmp_path) in result.stderr
+
+
+# --- S6: farm train --set ---
+
+
+def train_with(tmp_path, *overrides: str):
+    args = [a for o in overrides for a in ("--set", o)]
+    return run_farm("train", "--generations", "1", "--runs-dir", str(tmp_path), *args)
+
+
+def test_overriding_two_parameters(tmp_path):
+    from farm import replay
+    from farm.runs import load_run
+
+    result = train_with(tmp_path, "foxes.count=3", "critters.species.mouse.max_energy_s=20")
+
+    assert result.returncode == 0, result.stderr
+    (run_dir,) = tmp_path.iterdir()
+    saved = json.loads((run_dir / "config.json").read_text())["config"]
+    expected = FarmConfig().to_dict()
+    expected["foxes"]["count"] = 3
+    expected["critters"]["species"][2]["max_energy_s"] = 20.0
+    assert saved == json.loads(json.dumps(expected))
+    assert replay.generation(load_run(run_dir), 0).new_world().foxes.count == 3
+
+
+def test_the_same_parameter_twice(tmp_path):
+    from farm.runs import load_run
+
+    result = train_with(tmp_path, "foxes.count=3", "foxes.count=2")
+
+    assert result.returncode == 0, result.stderr
+    (run_dir,) = tmp_path.iterdir()
+    assert load_run(run_dir).config.foxes.count == 2
+
+
+@pytest.mark.parametrize(
+    ("override", "named"),
+    [
+        ("foxes.colour=red", "foxes.colour"),
+        ("foxes.count=2.5", "foxes.count"),
+        ("foxes.count=-1", "foxes.count"),
+        ("critters.species.cat.speed=5", "critters.species.cat"),
+        ("evolution.parents=50", "evolution.parents"),
+        ("foxes.count", "--set"),
+    ],
+)
+def test_invalid_overrides(tmp_path, override, named):
+    result = train_with(tmp_path / "runs", override)
+    assert result.returncode == 2
+    assert named in result.stderr
+    assert "usage: farm train" in result.stderr
+    assert not (tmp_path / "runs").exists()
+
+
+# --- S6: farm eval ---
+
+
+def test_evaluating_the_first_and_the_last_generation(tmp_path):
+    run = small_run(tmp_path, generations=3)
+    out = tmp_path / "eval.csv"
+
+    result = run_farm("eval", "--run", str(run.path), "--seeds", "2", "--out", str(out))
+
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == f"eval: {run.path}, 2 seeds"
+    rows = [line.split() for line in lines if re.match(r"\s+\d+\s+(bird|rabbit|mouse)\s", line)]
+    assert [(r[0], r[1]) for r in rows] == [
+        (g, name) for g in ("0", "2") for name in ("bird", "rabbit", "mouse")
+    ]
+    assert lines[len(rows) + 2].startswith("improvement, gen 0 to 2")
+    assert re.fullmatch(r"criterion S1: (met for every species|not met for .+)", lines[-2])
+    assert lines[-1] == f"wrote {out}"
+    assert len(out.read_text().splitlines()) == 7
+
+
+def test_eval_of_a_generation_that_is_not_available(tmp_path):
+    run = small_run(tmp_path, generations=3)
+
+    result = run_farm("eval", "--run", str(run.path), "--gens", "0,80")
+
+    assert result.returncode == 1
+    assert "generation 80" in result.stderr and "available: 0 to 2" in result.stderr
+    assert "eval:" not in result.stdout
+
+
+def test_eval_with_no_seeds(tmp_path):
+    result = run_farm("eval", "--run", str(tmp_path), "--seeds", "0")
+    assert result.returncode == 2
+    assert "--seeds" in result.stderr
+
+
+def test_eval_of_a_folder_that_is_not_a_run(tmp_path):
+    result = run_farm("eval", "--run", str(tmp_path))
+    assert result.returncode == 1
+    assert "not a run directory" in result.stderr
 
 
 # --- S5: watching a run ---
