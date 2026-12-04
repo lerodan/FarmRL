@@ -281,3 +281,22 @@ When watching a run, the HUD SHALL start with what is playing: `gen N` for a gen
 #### Scenario: Snapshot of a generation
 - **WHEN** the user runs `farm snapshot --run DIR --gen last --ticks 300 --out frame.png`
 - **THEN** no window opens, `frame.png` is a 2150 × 1200 PNG of the last generation's replay at tick 300, and the program exits with status 0
+
+### Requirement: Watching until every critter is dead
+`watch` and `snapshot` SHALL accept `--until-all-dead` with `--random` or `--run`. The round SHALL then have no tick cap and SHALL not end while any critter is alive. Until the tick its usual round would have ended, it SHALL play exactly as without the option. When it ends, the HUD SHALL say that no critters are left. With `--empty`, the option SHALL be a usage error.
+
+#### Scenario: The same round, further
+- **WHEN** the user watches the last generation of a run with `--until-all-dead`
+- **THEN** every critter and fox moves as without the option until the tick that round would have ended, and the round goes on until no critter is alive
+
+#### Scenario: Snapshot after the usual end
+- **WHEN** the user runs `farm snapshot --random --until-all-dead --ticks 100000 --out frame.png`
+- **THEN** `frame.png` shows the farm at the tick the last critter died, later than the tick the round ends without the option
+
+#### Scenario: HUD when no critter is left
+- **WHEN** a round played until every critter is dead ends
+- **THEN** the HUD says the round is over because no critters are left
+
+#### Scenario: Nothing to wait for
+- **WHEN** the user runs `farm watch --empty --until-all-dead`
+- **THEN** the program prints a usage error that names `--until-all-dead`, and exits with a non-zero status

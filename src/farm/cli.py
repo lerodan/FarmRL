@@ -21,6 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     watch = commands.add_parser("watch", help="open a window and watch the farm")
     _add_mode(watch)
     _add_seed(watch)
+    _add_until_all_dead(watch)
     watch.add_argument(
         "--scale",
         type=_positive_float,
@@ -34,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_mode(snapshot)
     _add_seed(snapshot)
+    _add_until_all_dead(snapshot)
     snapshot.add_argument(
         "--ticks",
         type=_non_negative_int,
@@ -130,13 +132,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "eval":
         return _eval(args)
 
-    from farm.replay import ReplayError
+    from farm.replay import ReplayError, until_all_dead
 
     try:
         replay = _replay(config, args)  # reads the run, if any, before any window opens
     except ReplayError as error:
         print(f"farm: error: {error}", file=sys.stderr)
         return 1
+    if args.until_all_dead:
+        replay = until_all_dead(replay)
 
     from farm import app
     from farm.render.assets import MissingAssetError
@@ -159,6 +163,8 @@ def _check_run_options(parser: argparse.ArgumentParser, args: argparse.Namespace
         parser.error("--run needs one of the arguments --gen, --level or --best")
     if args.run is None and picked:
         parser.error("--gen, --level and --best need --run")
+    if args.until_all_dead and args.empty:
+        parser.error("--until-all-dead needs critters: use --random or --run")
 
 
 def _replay(config: FarmConfig, args: argparse.Namespace):
@@ -277,6 +283,15 @@ def _add_mode(parser: argparse.ArgumentParser) -> None:
         "--best",
         action="store_true",
         help="with --run: the best mix, critters from every level with the best elites starred",
+    )
+
+
+def _add_until_all_dead(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--until-all-dead",
+        action="store_true",
+        help="play the round until every critter is dead: no tick cap, and no end while any "
+        "critter is alive; until then the round is the same",
     )
 
 

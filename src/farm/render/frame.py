@@ -18,7 +18,7 @@ from farm.render.assets import Assets
 from farm.render.background import render_background
 from farm.sim.critters import Critters
 from farm.sim.layout import FarmLayout
-from farm.sim.world import World
+from farm.sim.world import EndReason, World
 
 HUD_TOP = 3
 """The HUD sits centered in the strip above the top wall, so it hides no corner opening."""
@@ -168,7 +168,7 @@ class FrameRenderer:
             world.config.apples.max_count,
             alive,
             deaths,
-            world.end_reason.text if world.round_over else None,
+            end_text(world),
             label=overlay.label,
             paused=overlay.paused,
             speed=overlay.speed,
@@ -215,6 +215,15 @@ def _draw_marker(surface: pygame.Surface, x: float, y: float, heading: float, ra
         (x + ux * base + uy * MARKER_HALF_WIDTH, y + uy * base - ux * MARKER_HALF_WIDTH),
     ]
     pygame.draw.polygon(surface, MARKER_COLOR, points)
+
+
+def end_text(world: World) -> str | None:
+    """Why the round is over, as the HUD says it; None while it goes on."""
+    if not world.round_over:
+        return None
+    if world.end_reason is EndReason.FEW_LEFT and not world.critters.alive.any():
+        return "no critters left"
+    return world.end_reason.text
 
 
 def draw_foxes(

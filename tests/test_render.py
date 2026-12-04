@@ -586,3 +586,17 @@ def test_hud_reads_the_overlay(renderer, monkeypatch):
     renderer.render(critter_world(), Overlay(label="gen 7", paused=True, speed=8.0))
     assert seen[0].startswith("gen 7 · tick 0 · ")
     assert seen[0].endswith(" · paused · ×8")
+
+
+def test_the_hud_says_when_no_critter_is_left():
+    from farm.config import RoundConfig
+    from farm.render.frame import end_text
+
+    world = critter_world(per_species=1)
+    assert end_text(world) == "few critters left"
+    config = FarmConfig(critters=CritterConfig(per_species=1), round=RoundConfig(end_alive=0))
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    assert end_text(world) is None
+    world.critters.kill(np.arange(3), 0, DeathCause.STARVED)
+    world.step()
+    assert end_text(world) == "no critters left"

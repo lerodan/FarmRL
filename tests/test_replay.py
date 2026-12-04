@@ -284,3 +284,36 @@ def test_every_level_can_be_replayed(run):
     for name in LEVELS:
         r = replay.level(run, name)
         assert r.label == f"gen {run.level(name).generation} ({name})"
+
+
+# --- until all dead ---
+
+
+def test_until_all_dead_plays_the_same_round_further(run):
+    original = replay.generation(run, "last")
+    longer = replay.until_all_dead(original)
+    a, b = original.new_world(), longer.new_world()
+    while not a.round_over:
+        a.step()
+        b.step()
+        assert np.array_equal(a.critters.pos, b.critters.pos)
+        assert np.array_equal(a.critters.alive, b.critters.alive)
+        assert np.array_equal(a.foxes.pos, b.foxes.pos)
+    assert b.round_over == (not b.critters.alive.any())
+    while not b.round_over:
+        b.step()
+    assert not b.critters.alive.any()
+    assert b.end_tick >= a.end_tick
+
+
+def test_until_all_dead_keeps_the_rest_of_the_replay(run):
+    original = replay.best_mix(run)
+    longer = replay.until_all_dead(original)
+    assert longer.config.round == RoundConfig(max_ticks=replay.NO_TICK_CAP, end_alive=0)
+    assert longer.config.foxes == original.config.foxes
+    assert longer.config.critters == original.config.critters
+    assert (longer.seed, longer.label) == (original.seed, original.label)
+    assert longer.genomes is original.genomes
+    assert np.array_equal(longer.elite, original.elite)
+    assert np.array_equal(longer.rank, original.rank)
+    assert longer.caption == original.caption + " — until all dead"

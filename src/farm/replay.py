@@ -12,12 +12,12 @@ recorder play rounds the same way. This module never imports pygame.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 
-from farm.config import FarmConfig
+from farm.config import FarmConfig, RoundConfig
 from farm.evolution import ranking
 from farm.runs import (
     LEVELS,
@@ -78,6 +78,19 @@ def random_brains(config: FarmConfig, seed: int) -> Replay:
         np.zeros(per_species * species, dtype=bool),
         np.tile(np.arange(per_species), species),
     )
+
+
+NO_TICK_CAP = 2**31 - 1
+"""The tick cap of a round played until every critter is dead: about two years at 30 ticks
+per second, the largest tick a critter record holds."""
+
+
+def until_all_dead(replay: Replay) -> Replay:
+    """The same round, played until no critter is left: no tick cap, and no end while any
+    critter is alive. Up to the tick the original round ended, it plays exactly the same.
+    """
+    config = replace(replay.config, round=RoundConfig(max_ticks=NO_TICK_CAP, end_alive=0))
+    return replace(replay, config=config, caption=f"{replay.caption} — until all dead")
 
 
 def open_run(path: Path) -> Run:

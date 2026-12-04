@@ -141,7 +141,13 @@ What the window shows:
 | `g` | show or hide the energy gauges |
 | Esc | quit |
 
-`farm snapshot` takes the same `--run`, `--gen`, `--level`, `--best` and `--seed` options, and draws the stars and the highlighted bird:
+`--until-all-dead` plays the round until every critter is dead: no 180 s tick cap, and no end while a species still has critters alive. Until the tick the round would have ended, it is the same round. New foxes keep coming every 20 seconds, so it always ends; the HUD then says `no critters left`. It works with `--random` and `--run`:
+
+```sh
+uv run farm watch --run reference --best --until-all-dead
+```
+
+`farm snapshot` takes the same `--run`, `--gen`, `--level`, `--best`, `--seed` and `--until-all-dead` options, and draws the stars and the highlighted bird:
 
 ```sh
 uv run farm snapshot --run runs/20261202-143005_first --gen last --ticks 300 --out out/last.png
@@ -188,7 +194,7 @@ uv run farm watch --run reference --level dumb
 uv run farm watch --run reference --best
 ```
 
-Its levels are generations 0, 15, 50, 124 and 299, so `--gen` takes those numbers or `last`.
+Its levels are generations 0, 15, 50, 124 and 299, so `--gen` takes those numbers or `last`. With `--until-all-dead`, the `best` level's round goes on to 276 s, with 17 foxes at the end, and the best mix's to 363 s.
 
 Its evaluation, `reference/eval.csv`, meets criterion S1 for every species:
 

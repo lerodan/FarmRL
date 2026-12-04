@@ -395,6 +395,34 @@ def test_snapshot_past_the_end_of_the_round(tmp_path, pygame_display):
     assert np.array_equal(images[0], images[1])
 
 
+def test_snapshot_until_all_dead(tmp_path, pygame_display):
+    from farm import replay
+    from farm.sim.critters import random_population
+    from farm.sim.round import play_round
+
+    config = FarmConfig()
+    normal_end = play_round(config, seed=0, genomes=random_population(config, 0)).end_tick
+    world = replay.until_all_dead(replay.random_brains(config, 0)).new_world()
+    while not world.round_over:
+        world.step()
+    assert world.end_tick > normal_end
+    late, last = tmp_path / "late.png", tmp_path / "last.png"
+    for out, ticks in ((late, 100_000), (last, world.end_tick)):
+        args = ("snapshot", "--random", "--until-all-dead", "--ticks", str(ticks))
+        result = run_farm(*args, "--out", str(out))
+        assert result.returncode == 0, result.stderr
+    images = [pixels(pygame_display.image.load(out)) for out in (late, last)]
+    assert np.array_equal(images[0], images[1])
+
+
+@pytest.mark.parametrize("command", ["watch", "snapshot"])
+def test_until_all_dead_needs_critters(command, tmp_path):
+    extra = ("--out", str(tmp_path / "frame.png")) if command == "snapshot" else ()
+    result = run_farm(command, "--empty", "--until-all-dead", *extra)
+    assert result.returncode == 2
+    assert "--until-all-dead" in result.stderr
+
+
 # --- farm train ---
 
 
