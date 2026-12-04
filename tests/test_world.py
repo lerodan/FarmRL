@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from farm.config import AppleConfig, FarmConfig
+from farm.neuro.brain import forward
 from farm.sim.critters import random_population
 from farm.sim.round import Outcome, play_round
 from farm.sim.world import World
@@ -186,3 +187,41 @@ def test_same_seed_same_results():
     for name in ("species", "ticks_alive", "apples_eaten", "outcome"):
         assert np.array_equal(getattr(a, name), getattr(b, name))
     assert np.any(a.outcome == Outcome.CAUGHT), "the round should include some catches"
+
+
+# --- brain-view: live activations ---
+
+
+def living_world(ticks: int) -> World:
+    config = FarmConfig()
+    world = World(config, seed=4, genomes=random_population(config, 4))
+    return step(world, ticks)
+
+
+@pytest.mark.parametrize("ticks", [0, 200])
+def test_brain_activity_is_what_the_critter_senses(ticks):
+    world = living_world(ticks)
+    senses = world.sense()
+    outputs = forward(world.critters.weights, senses)
+    for row in np.flatnonzero(world.critters.alive)[::7]:
+        activity = world.brain_activity(row)
+        assert np.array_equal(activity.inputs, senses[row])
+        assert activity.hidden.shape == (16,)
+        assert np.all(np.abs(activity.hidden) <= 1)
+        assert np.array_equal(activity.outputs, outputs[row])
+
+
+@pytest.mark.parametrize("ticks", [0, 200])
+def test_the_critter_acts_on_the_outputs_shown(ticks):
+    world = living_world(ticks)
+    c = world.critters
+    rows = np.flatnonzero(c.alive)[::7]
+    before = c.heading.copy()
+    turns = {row: float(world.brain_activity(row).outputs[0]) for row in rows}
+
+    world.step()
+
+    for row in rows:
+        expected = before[row] + turns[row] * c.max_turn
+        expected = (expected + np.pi) % (2 * np.pi) - np.pi
+        assert c.heading[row] == pytest.approx(expected, abs=1e-6)

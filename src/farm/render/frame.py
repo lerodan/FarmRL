@@ -3,7 +3,9 @@
 The window, snapshots and (in S8) the video recorder all use this, so they show the
 same pixels. Layers, bottom to top: background, apples, critters with their heading
 markers, foxes, the highlighted critter's ring and sensor lines, the critters' energy
-gauges, the stars over the elites, HUD.
+gauges, the stars over the elites, HUD, and the highlighted critter's brain view in the
+bottom-right corner when asked for. The watch window's side panel, which shows the brain
+view beside the frame instead, is drawn by `FrameRenderer.render_panel`.
 """
 
 import math
@@ -14,8 +16,18 @@ import numpy as np
 import pygame
 
 from farm.config import FarmConfig
+from farm.neuro.brain import Weights
 from farm.render.assets import Assets
 from farm.render.background import render_background
+from farm.render.brain_view import (
+    BACKGROUND,
+    MUTED_TEXT_COLOR,
+    NEUTRAL,
+    OVERLAY_ALPHA,
+    BrainDrawing,
+    BrainPainter,
+)
+from farm.render.style import LINE_COLORS, gauge_color, make_star
 from farm.sim.critters import Critters
 from farm.sim.layout import FarmLayout
 from farm.sim.world import EndReason, World
@@ -38,16 +50,11 @@ GAUGE_GAP = 3
 """Space between the top of the body and the bottom of the gauge."""
 GAUGE_BACKGROUND = (20, 20, 20, 150)
 GAUGE_ALPHA = 230
-GAUGE_EMPTY = (215, 48, 39)
-GAUGE_HALF = (250, 200, 50)
-GAUGE_FULL = (40, 170, 70)
 
 STAR_SIZE = 20
 """Width of the star over an elite's head."""
 STAR_GAP = 2
 """Space between the top of the gauge's slot and the bottom of the star."""
-STAR_COLOR = (255, 205, 40)
-STAR_OUTLINE = (90, 60, 0)
 
 RING_GAP = 6
 """How far the highlight ring sits outside the critter's body."""
@@ -55,15 +62,17 @@ RING_WIDTH = 3
 RING_COLOR = (225, 30, 200)
 """Magenta: no sensor line uses it, and it stands out on the pale ground and on the sprites."""
 
+BRAIN_OVERLAY_SIZE = (640, 400)
+"""The brain view's corner overlay, in frame pixels."""
+BRAIN_OVERLAY_MARGIN = 12
+"""Space between the corner overlay and the frame's bottom and right edges."""
+PANEL_WIDTH = 760
+"""The side panel beside the frame in the watch window, as tall as the frame."""
+PANEL_NOTE_SIZE = 30
+NO_HIGHLIGHT_NOTE = "no critter highlighted (h)"
+HIDDEN_NOTE = "brain view hidden (b)"
+
 LINE_WIDTH = 2
-LINE_COLORS = {
-    "apple": (225, 50, 50),
-    "fox_1": (255, 140, 0),
-    "fox_2": (255, 140, 0),
-    "fence": (70, 70, 70),
-    "neighbor": (60, 200, 255),
-}
-"""Sensor line colors by target kind: the two foxes share one color."""
 LINE_WIDTHS = {"fox_2": 1}
 """Thinner lines; every other kind is `LINE_WIDTH` wide."""
 
@@ -83,6 +92,11 @@ class Overlay:
     """The row of the highlighted critter, which gets a ring and sensor lines."""
     paused: bool = False
     speed: float = 1.0
+    brain: bool = False
+    """Whether the brain view of the highlighted critter is shown: in the frame's corner by
+    `render`, in the panel by `render_panel`."""
+    rank: np.ndarray | None = None
+    """Each critter's position in its species' rank order, 0 first, for the brain view."""
 
 
 def hud_text(
@@ -112,15 +126,6 @@ def hud_text(
     return "".join([*first, text, *counts, *over, *playback])
 
 
-def gauge_color(fraction: float) -> tuple[int, int, int]:
-    """Red when empty, yellow at half, green when full."""
-    f = min(max(fraction, 0.0), 1.0)
-    low, high, t = (
-        (GAUGE_EMPTY, GAUGE_HALF, 2 * f) if f < 0.5 else (GAUGE_HALF, GAUGE_FULL, 2 * f - 1)
-    )
-    return tuple(round(a + (b - a) * t) for a, b in zip(low, high, strict=True))
-
-
 def gauge_fill(fraction: float) -> int:
     """Width in pixels of the filled part of a gauge."""
     return round(GAUGE_WIDTH * min(max(fraction, 0.0), 1.0))
@@ -140,6 +145,13 @@ class FrameRenderer:
         self.star = make_star(STAR_SIZE)
         self.show_gauges = True
         """Whether energy gauges are drawn above the critters."""
+        self.brain = BrainPainter()
+        self.brain_drawing: BrainDrawing | None = None
+        """The brain view drawn by the last call of `render` or `render_panel`, or None."""
+        self.panel = pygame.Surface((PANEL_WIDTH, config.world.height))
+        self.panel_note: str | None = None
+        """The note the last panel shows instead of the brain view, or None."""
+        self.note_font = pygame.font.Font(None, PANEL_NOTE_SIZE)
 
     def render(self, world: World, overlay: Overlay | None = None) -> pygame.Surface:
         """Draw the world at its current tick. The returned surface is reused by the next call."""
@@ -174,7 +186,65 @@ class FrameRenderer:
             speed=overlay.speed,
         )
         draw_hud(self.frame, self.font, text)
+        self.brain_drawing = None
+        if overlay.brain:
+            rect = brain_overlay_rect(self.frame.get_size())
+            self.brain_drawing = self._draw_brain(self.frame, rect, world, overlay, OVERLAY_ALPHA)
         return self.frame
+
+    def render_panel(self, world: World, overlay: Overlay) -> pygame.Surface:
+        """The side panel at the world's current tick: the highlighted critter's brain view, or
+        a note when the view is hidden or no critter is highlighted. The returned surface is
+        reused by the next call."""
+        panel = self.panel
+        panel.fill(BACKGROUND)
+        pygame.draw.line(panel, NEUTRAL, (0, 0), (0, panel.get_height()))
+        self.brain_drawing, self.panel_note = None, None
+        if overlay.brain:
+            self.brain_drawing = self._draw_brain(panel, panel.get_rect(), world, overlay, 255)
+            if self.brain_drawing is None:
+                self.panel_note = NO_HIGHLIGHT_NOTE
+        else:
+            self.panel_note = HIDDEN_NOTE
+        if self.panel_note:
+            note = self.note_font.render(self.panel_note, True, MUTED_TEXT_COLOR)
+            panel.blit(note, note.get_rect(center=panel.get_rect().center))
+        return panel
+
+    def _draw_brain(
+        self,
+        surface: pygame.Surface,
+        rect: pygame.Rect,
+        world: World,
+        overlay: Overlay,
+        opacity: int,
+    ) -> BrainDrawing | None:
+        """The brain view of the highlighted critter, if one is highlighted and alive."""
+        c, row = world.critters, overlay.highlight
+        if c is None or row is None or not c.alive[row]:
+            return None
+        if overlay.rank is not None:
+            rank = int(overlay.rank[row])
+        else:  # no rank order: genome order within the species
+            rank = int(np.count_nonzero(c.species[:row] == c.species[row]))
+        elite = overlay.elite is not None and bool(overlay.elite[row])
+        return self.brain.draw(
+            surface,
+            rect,
+            world.brain_activity(row),
+            Weights(*(w[row : row + 1] for w in c.weights)),
+            c.names[c.species[row]],
+            rank,
+            elite,
+            opacity,
+        )
+
+
+def brain_overlay_rect(frame_size: tuple[int, int]) -> pygame.Rect:
+    """Where the brain view's corner overlay goes in a frame of `frame_size`."""
+    rect = pygame.Rect((0, 0), BRAIN_OVERLAY_SIZE)
+    rect.bottomright = (frame_size[0] - BRAIN_OVERLAY_MARGIN, frame_size[1] - BRAIN_OVERLAY_MARGIN)
+    return rect
 
 
 def draw_apples(
@@ -262,21 +332,6 @@ def draw_gauges(surface: pygame.Surface, critters: Critters) -> None:
         bar.fill((*gauge_color(fraction), GAUGE_ALPHA), (0, 0, gauge_fill(fraction), GAUGE_HEIGHT))
         x, y = critters.pos[k]
         surface.blit(bar, gauge_rect(x, y, critters.radius))
-
-
-def make_star(size: int) -> pygame.Surface:
-    """A five-pointed gold star with a dark outline, `size` pixels wide, on a clear surface."""
-    star = pygame.Surface((size, size), pygame.SRCALPHA)
-    center, outer = size / 2, size / 2 - 0.5
-    inner = outer * 0.45
-    points = []
-    for k in range(10):
-        r = outer if k % 2 == 0 else inner
-        angle = -math.pi / 2 + k * math.pi / 5  # first point straight up
-        points.append((center + r * math.cos(angle), center + 0.5 + r * math.sin(angle)))
-    pygame.draw.polygon(star, STAR_COLOR, points)
-    pygame.draw.polygon(star, STAR_OUTLINE, points, 1)
-    return star
 
 
 def star_rect(x: float, y: float, radius: float, sprite: pygame.Surface) -> pygame.Rect:

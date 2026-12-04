@@ -1,16 +1,18 @@
 """Application loops: the watch window and headless snapshots.
 
 Both play a `Replay` (see `farm.replay`): the empty farm, random brains, or a round from a
-training run. The window adds playback controls: pause, speed, restart, and which species'
-critter is highlighted.
+training run. The window adds playback controls: pause, speed, restart, which species'
+critter is highlighted, and whether its brain view is shown. The brain view goes in a side
+panel to the right of the frame when the desktop has room for it, else over the frame's
+bottom-right corner.
 """
 
 import math
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from farm.render.frame import Overlay
+from farm.render.frame import PANEL_WIDTH, Overlay
 from farm.replay import Replay, highlight_row
 from farm.sim.world import World
 
@@ -28,6 +30,36 @@ def fit_scale(desktop_w: int, desktop_h: int, frame_w: int, frame_h: int) -> flo
     return math.floor(scale * 100) / 100
 
 
+@dataclass(frozen=True)
+class WindowLayout:
+    """The watch window: the scale of everything in it, whether it holds the brain view's
+    side panel to the right of the frame, and its size on screen."""
+
+    scale: float
+    panel: bool
+    size: tuple[int, int]
+
+
+def window_layout(
+    desktop: tuple[int, int], frame: tuple[int, int], scale: float | None, brain: bool
+) -> WindowLayout:
+    """Lay out the watch window on `desktop` for a frame of size `frame`.
+
+    The scale is `scale`, or else the largest that fits the frame (`fit_scale`). With the
+    brain view on, the window holds the side panel if the frame and the panel fit the desktop
+    at that scale, so the panel never makes the field smaller.
+    """
+    (desktop_w, desktop_h), (frame_w, frame_h) = desktop, frame
+    wide_w = frame_w + PANEL_WIDTH
+    if scale is None:
+        scale = fit_scale(desktop_w, desktop_h, frame_w, frame_h)
+        panel = brain and fit_scale(desktop_w, desktop_h, wide_w, frame_h) >= scale
+    else:
+        panel = brain and wide_w * scale <= desktop_w
+    width = wide_w if panel else frame_w
+    return WindowLayout(scale, panel, (round(width * scale), round(frame_h * scale)))
+
+
 @dataclass
 class Playback:
     """The state of playback in the watch window, changed by the keys."""
@@ -40,6 +72,8 @@ class Playback:
     """The species whose critter is highlighted, or None when the highlight is off."""
     restart: bool = False
     """Set by `r`; the loop starts the round again and clears it."""
+    brain: bool = False
+    """Whether the highlighted critter's brain view is shown. A restart keeps it."""
 
     def __post_init__(self) -> None:
         if self.species_count == 0:
@@ -87,13 +121,17 @@ def advance(world: World, ticks: int) -> None:
 
 
 def overlay(replay: Replay, world: World, playback: Playback) -> Overlay:
-    """What the frame adds to the world: label, stars, highlight and playback state."""
+    """What the frame adds to the world: label, stars, highlight, brain view and playback
+    state."""
+    critters = world.critters is not None
     return Overlay(
         label=replay.label,
-        elite=replay.elite if world.critters is not None else None,
+        elite=replay.elite if critters else None,
         highlight=highlight_row(world, replay, playback.species),
         paused=playback.paused,
         speed=playback.speed,
+        brain=playback.brain,
+        rank=replay.rank if critters else None,
     )
 
 
@@ -101,11 +139,13 @@ def species_count(replay: Replay) -> int:
     return 0 if replay.genomes is None else len(replay.config.critters.names)
 
 
-def watch(replay: Replay, scale: float | None = None) -> None:
+def watch(replay: Replay, scale: float | None = None, brain: bool = False) -> None:
     """Open a window and play `replay` until the window is closed or Esc is pressed.
 
     When the round ends, the farm stops moving and the window keeps showing its last frame,
-    with the HUD saying why, until it is closed; `r` starts the round again.
+    with the HUD saying why, until it is closed; `r` starts the round again. With `brain`,
+    the brain view is on from the start; the window is laid out by `window_layout` once,
+    when it opens, and keeps its size when `b` hides or shows the view.
     """
     from farm.render.assets import check_assets
 
@@ -120,16 +160,16 @@ def watch(replay: Replay, scale: float | None = None) -> None:
     pygame.display.init()
     try:
         frame_w, frame_h = config.world.width, config.world.height
-        if scale is None:
-            desktop_w, desktop_h = pygame.display.get_desktop_sizes()[0]
-            scale = fit_scale(desktop_w, desktop_h, frame_w, frame_h)
-        window_size = (round(frame_w * scale), round(frame_h * scale))
-        screen = pygame.display.set_mode(window_size)
+        desktop = pygame.display.get_desktop_sizes()[0]
+        layout = window_layout(desktop, (frame_w, frame_h), scale, brain)
+        screen = pygame.display.set_mode(layout.size)
         pygame.display.set_caption(replay.caption)
+        canvas_size = (frame_w + (PANEL_WIDTH if layout.panel else 0), frame_h)
+        canvas = screen if layout.size == canvas_size else pygame.Surface(canvas_size)
 
         world = replay.new_world()
         renderer = FrameRenderer(config, world.layout, load_assets(config))
-        playback = Playback(species_count(replay))
+        playback = Playback(species_count(replay), brain=brain)
         clock = pygame.time.Clock()
 
         while not handle_events(pygame, renderer, playback):
@@ -139,11 +179,13 @@ def watch(replay: Replay, scale: float | None = None) -> None:
             ticks, fps = playback.frame_plan(config.world.ticks_per_second)
             if playback.paused:  # nothing to play: answer keys at the full frame rate
                 fps = config.world.ticks_per_second
-            frame = renderer.render(world, overlay(replay, world, playback))
-            if window_size == frame.get_size():
-                screen.blit(frame, (0, 0))
-            else:
-                screen.blit(pygame.transform.smoothscale(frame, window_size), (0, 0))
+            shown = overlay(replay, world, playback)
+            corner = shown.brain and not layout.panel
+            canvas.blit(renderer.render(world, replace(shown, brain=corner)), (0, 0))
+            if layout.panel:
+                canvas.blit(renderer.render_panel(world, shown), (frame_w, 0))
+            if canvas is not screen:
+                screen.blit(pygame.transform.smoothscale(canvas, layout.size), (0, 0))
             pygame.display.flip()
             clock.tick(fps)
             if not playback.paused:
@@ -152,11 +194,13 @@ def watch(replay: Replay, scale: float | None = None) -> None:
         pygame.quit()
 
 
-def snapshot(replay: Replay, ticks: int, out: Path) -> None:
+def snapshot(replay: Replay, ticks: int, out: Path, brain: bool = False) -> None:
     """Play `replay` for `ticks` ticks without a window and save the frame as a PNG.
 
     If the round ends first, the frame is the round's last tick. The frame is what the
     window would show at that tick at the start: stars, and the first species highlighted.
+    With `brain`, the highlighted critter's brain view is drawn in the frame's bottom-right
+    corner, never in a side panel: the PNG is always one frame.
     """
     from farm.render.assets import check_assets
 
@@ -175,7 +219,8 @@ def snapshot(replay: Replay, ticks: int, out: Path) -> None:
     try:
         pygame.display.set_mode((1, 1))
         renderer = FrameRenderer(replay.config, world.layout, load_assets(replay.config))
-        frame = renderer.render(world, overlay(replay, world, Playback(species_count(replay))))
+        playback = Playback(species_count(replay), brain=brain)
+        frame = renderer.render(world, overlay(replay, world, playback))
         out.parent.mkdir(parents=True, exist_ok=True)
         pygame.image.save(frame, out)
     finally:
@@ -186,8 +231,8 @@ def handle_events(pygame, renderer, playback: Playback) -> bool:
     """Handle pending window events. Returns True when the user asked to quit.
 
     Esc or closing the window quits; `g` shows or hides the energy gauges; space pauses and
-    resumes; `+` (or `=`) and `-` change the speed; `h` highlights the next species; `r`
-    restarts the round.
+    resumes; `+` (or `=`) and `-` change the speed; `h` highlights the next species; `b`
+    shows or hides the brain view; `r` restarts the round.
     """
     quit_requested = False
     for event in pygame.event.get():
@@ -207,6 +252,8 @@ def handle_events(pygame, renderer, playback: Playback) -> bool:
                 playback.slower()
             elif key == pygame.K_h:
                 playback.next_species()
+            elif key == pygame.K_b:
+                playback.brain = not playback.brain
             elif key == pygame.K_r:
                 playback.restart = True
     return quit_requested

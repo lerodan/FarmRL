@@ -4,7 +4,14 @@ import sys
 import numpy as np
 import pytest
 
-from farm.neuro.brain import Architecture, flatten, forward, random_genomes, unflatten
+from farm.neuro.brain import (
+    Architecture,
+    flatten,
+    forward,
+    layers,
+    random_genomes,
+    unflatten,
+)
 
 CRITTER = Architecture(inputs=16, hidden=16, outputs=2)
 
@@ -130,6 +137,53 @@ def test_batch_equals_one_at_a_time():
     assert np.array_equal(batch, alone)
 
 
+# --- hidden activations (S7) ---
+
+
+def test_hidden_layer_of_one_brain():
+    rng = np.random.default_rng(9)
+    genome = random_genomes(CRITTER, 1, rng)
+    inputs = rng.uniform(-1, 1, size=(1, 16))
+    weights = unflatten(CRITTER, genome)
+
+    hidden, outputs = layers(weights, inputs)
+
+    w1 = genome[0, :256].astype(np.float64).reshape(16, 16)
+    b1 = genome[0, 256:272].astype(np.float64)
+    by_hand = np.tanh(inputs[0] @ w1 + b1)
+    assert hidden.shape == (1, 16)
+    assert hidden[0] == pytest.approx(by_hand, abs=1e-6)
+    assert outputs.shape == (1, 2)
+    assert np.array_equal(outputs, forward(weights, inputs))
+
+
+def test_hidden_layers_of_many_brains_at_once():
+    rng = np.random.default_rng(10)
+    genomes = random_genomes(CRITTER, 120, rng)
+    inputs = rng.uniform(-1, 1, size=(120, 16))
+
+    hidden, outputs = layers(unflatten(CRITTER, genomes), inputs)
+
+    assert hidden.shape == (120, 16)
+    assert np.array_equal(outputs, forward(unflatten(CRITTER, genomes), inputs))
+    for k in range(120):
+        alone_hidden, alone_outputs = layers(
+            unflatten(CRITTER, genomes[k : k + 1]), inputs[k : k + 1]
+        )
+        assert np.array_equal(hidden[k : k + 1], alone_hidden)
+        assert np.array_equal(outputs[k : k + 1], alone_outputs)
+
+
+def test_hidden_layer_of_another_size():
+    arch = Architecture(16, 8, 2)
+    rng = np.random.default_rng(11)
+    hidden, outputs = layers(
+        unflatten(arch, random_genomes(arch, 3, rng)), rng.uniform(-1, 1, size=(3, 16))
+    )
+    assert hidden.shape == (3, 8)
+    assert outputs.shape == (3, 2)
+
+
 # --- 2.3 generation-0 initialization ---
 
 
@@ -154,12 +208,14 @@ def test_same_seed_same_genomes():
 SCRIPT = """
 import sys
 import numpy as np
-from farm.neuro.brain import Architecture, forward, random_genomes, unflatten
+from farm.neuro.brain import Architecture, forward, layers, random_genomes, unflatten
 from farm.neuro.genetic import GeneticParams, next_generation
 
 arch = Architecture(16, 16, 2)
 genomes = random_genomes(arch, 120, np.random.default_rng(0))
 out = forward(unflatten(arch, genomes), np.zeros((120, 16)))
+hidden, _ = layers(unflatten(arch, genomes), np.zeros((120, 16)))
+assert hidden.shape == (120, 16)
 bred = next_generation(genomes[:40], np.arange(40.0), np.random.default_rng(1), GeneticParams())
 assert bred.shape == (40, arch.genome_size)
 forbidden = ("farm.sim", "farm.config", "farm.render", "farm.evolution", "farm.runs", "pygame")

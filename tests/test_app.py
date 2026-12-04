@@ -11,7 +11,15 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from farm.app import SCREEN_RESERVE, Playback, advance, fit_scale, handle_events
+from farm.app import (
+    SCREEN_RESERVE,
+    Playback,
+    advance,
+    fit_scale,
+    handle_events,
+    overlay,
+    window_layout,
+)
 from farm.config import FarmConfig
 from farm.runs import LEVELS
 
@@ -46,6 +54,45 @@ def test_laptop_desktop_fits_with_room_left():
 
 def test_scale_never_exceeds_one():
     assert fit_scale(10000, 10000, 2150, 1200) == 1.0
+
+
+# --- S7: the window with the brain view's side panel ---
+
+FRAME = (2150, 1200)
+
+
+def test_wide_desktop_gets_the_side_panel():
+    layout = window_layout((5120, 1440), FRAME, None, brain=True)
+    assert layout.panel and layout.scale == 1.0
+    assert layout.size == (2910, 1200)
+
+
+def test_laptop_desktop_has_no_room_for_the_panel():
+    with_brain = window_layout((1512, 982), FRAME, None, brain=True)
+    without = window_layout((1512, 982), FRAME, None, brain=False)
+    assert not with_brain.panel
+    assert with_brain.size == without.size
+    assert with_brain.scale == fit_scale(1512, 982, *FRAME)
+
+
+def test_explicit_scale_with_the_panel():
+    layout = window_layout((5120, 1440), FRAME, 0.5, brain=True)
+    assert layout.panel and layout.size == (1455, 600)
+
+
+def test_explicit_scale_too_wide_for_the_panel():
+    layout = window_layout((1512, 982), FRAME, 0.6, brain=True)
+    assert not layout.panel and layout.size == (1290, 720)
+
+
+@pytest.mark.parametrize("desktop", [(5120, 1440), (1512, 982), (1024, 768), (10000, 10000)])
+@pytest.mark.parametrize("scale", [None, 0.5])
+def test_without_the_brain_view_the_window_is_as_before(desktop, scale):
+    layout = window_layout(desktop, FRAME, scale, brain=False)
+    expected = fit_scale(*desktop, *FRAME) if scale is None else scale
+    assert not layout.panel
+    assert layout.scale == expected
+    assert layout.size == (round(2150 * expected), round(1200 * expected))
 
 
 # --- 5.2 snapshot ---
@@ -83,7 +130,8 @@ def test_watch_help_lists_the_keys():
     result = run_farm("watch", "--help")
     assert result.returncode == 0
     text = " ".join(result.stdout.split())
-    for key in ("space pauses", "+ and - change the speed", "r restarts", "h highlights", "Esc"):
+    keys = ("space pauses", "+ and - change the speed", "r restarts", "h highlights", "Esc")
+    for key in (*keys, "b shows or hides the highlighted critter's brain view"):
         assert key in text
 
 
@@ -251,6 +299,38 @@ def test_no_species_to_highlight_on_the_empty_farm(pygame_display):
     assert playback.species is None
 
 
+def test_brain_view_off_by_default(pygame_display):
+    pygame = pygame_display
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3)
+    assert playback.brain is False
+    press(pygame, view, playback, pygame.K_b)
+    assert playback.brain is True
+    press(pygame, view, playback, pygame.K_b)
+    assert playback.brain is False
+
+
+def test_a_restart_keeps_the_brain_view(pygame_display):
+    pygame = pygame_display
+    view, playback = SimpleNamespace(show_gauges=True), Playback(3, brain=True)
+    press(pygame, view, playback, pygame.K_r)
+    assert playback.restart and playback.brain
+
+
+def test_the_overlay_carries_the_brain_view_and_the_rank():
+    from farm import replay
+
+    r = replay.random_brains(FarmConfig(), 0)
+    world = r.new_world()
+    shown = overlay(r, world, Playback(3, brain=True))
+    assert shown.brain and shown.highlight == 0
+    assert np.array_equal(shown.rank, r.rank)
+    assert overlay(r, world, Playback(3)).brain is False
+
+    empty = replay.empty(FarmConfig(), 0)
+    shown = overlay(empty, empty.new_world(), Playback(0, brain=True))
+    assert shown.highlight is None and shown.rank is None
+
+
 def critter_state(world) -> tuple:
     c = world.critters
     return (
@@ -379,6 +459,97 @@ def test_watch_stops_at_the_end_of_the_round(per_species, keys, expected):
     assert result.stdout.strip() == expected
 
 
+WATCH_BRAIN_SCRIPT = """
+import json
+import os
+import sys
+
+os.environ["SDL_VIDEODRIVER"] = "dummy"
+import pygame
+
+import farm.app as app
+from farm import replay
+from farm.config import FarmConfig
+
+scale = None if sys.argv[1] == "fit" else float(sys.argv[1])
+brain = sys.argv[2] == "brain"
+keys = {int(k): getattr(pygame, name) for k, name in (a.split(":") for a in sys.argv[3:])}
+frames, seen = 0, []
+real_handle_events = app.handle_events
+
+
+def handle_events(pygame, renderer, playback):
+    global frames
+    frames += 1
+    if frames > 1:  # what the previous frame showed
+        seen.append(
+            [
+                list(pygame.display.get_surface().get_size()),
+                renderer.panel_note,
+                None if renderer.brain_drawing is None else renderer.brain_drawing.header,
+                list(renderer.brain_drawing.layout.rect.size) if renderer.brain_drawing else None,
+            ]
+        )
+    key = pygame.K_ESCAPE if frames == 6 else keys.get(frames)
+    if key is not None:
+        pygame.event.post(
+            pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode="", scancode=0)
+        )
+    return real_handle_events(pygame, renderer, playback)
+
+
+app.handle_events = handle_events
+app.watch(replay.random_brains(FarmConfig(), 0), scale=scale, brain=brain)
+print(json.dumps(seen))
+"""
+
+
+def watch_frames(scale: str, brain: bool, *keys: str) -> list:
+    args = [scale, "brain" if brain else "plain", *keys]
+    result = subprocess.run(
+        [sys.executable, "-c", WATCH_BRAIN_SCRIPT, *args],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def test_hiding_the_panels_contents():
+    # The dummy desktop is 1024 x 768: at scale 0.25 the frame and the panel fit.
+    seen = watch_frames("0.25", True, "2:K_b", "4:K_b")
+    assert [size for size, *_ in seen] == [[728, 300]] * 5
+    shown = [None, "bird · rank 1", [760, 1200]]
+    hidden = ["brain view hidden (b)", None, None]
+    assert [rest for _, *rest in seen] == [shown, hidden, hidden, shown, shown]
+
+
+def test_the_panel_says_when_no_critter_is_highlighted_in_the_window():
+    seen = watch_frames("0.25", True, "2:K_h", "3:K_h", "4:K_h")
+    notes = [note for _, note, *_ in seen]
+    headers = [header for _, _, header, _ in seen]
+    assert headers[:3] == ["bird · rank 1", "rabbit · rank 1", "mouse · rank 1"]
+    assert notes[3] == "no critter highlighted (h)"
+
+
+def test_corner_overlay_without_room_for_the_panel():
+    # Fitted to the dummy desktop, the frame leaves no room for the panel.
+    seen = watch_frames("fit", True, "3:K_b")
+    assert {tuple(size) for size, *_ in seen} == {(1010, 564)}
+    corner = [None, "bird · rank 1", [640, 400]]
+    assert [rest for _, *rest in seen] == [corner, corner, [None, None, None]] + [
+        [None, None, None]
+    ] * 2
+
+
+def test_b_shows_the_corner_overlay_when_started_without_the_brain_view():
+    seen = watch_frames("0.25", False, "2:K_b")
+    assert {tuple(size) for size, *_ in seen} == {(538, 300)}
+    assert seen[0][2] is None
+    assert seen[1][2:] == ["bird · rank 1", [640, 400]]
+
+
 def test_snapshot_past_the_end_of_the_round(tmp_path, pygame_display):
     from farm.sim.critters import random_population
     from farm.sim.round import play_round
@@ -421,6 +592,46 @@ def test_until_all_dead_needs_critters(command, tmp_path):
     result = run_farm(command, "--empty", "--until-all-dead", *extra)
     assert result.returncode == 2
     assert "--until-all-dead" in result.stderr
+
+
+# --- S7: --brain ---
+
+REFERENCE = Path(__file__).resolve().parents[1] / "reference"
+
+
+def test_snapshot_of_a_replay_with_its_brain(tmp_path, pygame_display):
+    from farm.render.frame import brain_overlay_rect
+
+    images = {}
+    for name, extra in (("with", ("--brain",)), ("without", ())):
+        out = tmp_path / f"{name}.png"
+        args = ("snapshot", "--run", str(REFERENCE), "--level", "best", "--ticks", "300")
+        result = run_farm(*args, *extra, "--out", str(out), dummy=False)
+        assert result.returncode == 0, result.stderr
+        assert png_size(out) == (2150, 1200)
+        images[name] = pixels(pygame_display.image.load(out))
+
+    rect = brain_overlay_rect((2150, 1200))
+    inside = np.zeros((2150, 1200), dtype=bool)
+    inside[rect.left : rect.right, rect.top : rect.bottom] = True
+    assert np.array_equal(images["with"][~inside], images["without"][~inside])
+    assert not np.array_equal(images["with"][inside], images["without"][inside])
+
+
+def test_snapshot_of_random_brains_with_the_brain_view(tmp_path, pygame_display):
+    out = tmp_path / "frame.png"
+    result = run_farm("snapshot", "--random", "--brain", "--ticks", "30", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    assert png_size(out) == (2150, 1200)
+
+
+@pytest.mark.parametrize("command", ["watch", "snapshot"])
+def test_brain_view_needs_critters(command, tmp_path):
+    extra = ("--out", str(tmp_path / "frame.png")) if command == "snapshot" else ()
+    result = run_farm(command, "--empty", "--brain", *extra)
+    assert result.returncode == 2
+    assert "--brain" in result.stderr
+    assert not (tmp_path / "frame.png").exists()
 
 
 # --- farm train ---

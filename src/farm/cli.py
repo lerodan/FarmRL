@@ -9,8 +9,8 @@ from farm.runs import LEVELS
 
 WATCH_KEYS = (
     "keys: space pauses and resumes; + and - change the speed (x0.25 to x8); r restarts the "
-    "round; h highlights the next species, then nobody; g shows or hides the energy gauges; "
-    "Esc quits"
+    "round; h highlights the next species, then nobody; b shows or hides the highlighted "
+    "critter's brain view; g shows or hides the energy gauges; Esc quits"
 )
 
 
@@ -22,6 +22,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_mode(watch)
     _add_seed(watch)
     _add_until_all_dead(watch)
+    _add_brain(
+        watch,
+        "start with the highlighted critter's brain view on: in a side panel to the right of "
+        "the field when the screen has room for it, else over the field's bottom-right corner",
+    )
     watch.add_argument(
         "--scale",
         type=_positive_float,
@@ -36,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_mode(snapshot)
     _add_seed(snapshot)
     _add_until_all_dead(snapshot)
+    _add_brain(snapshot, "draw the highlighted critter's brain view over the bottom-right corner")
     snapshot.add_argument(
         "--ticks",
         type=_non_negative_int,
@@ -147,9 +153,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "watch":
-            app.watch(replay, scale=args.scale)
+            app.watch(replay, scale=args.scale, brain=args.brain)
         elif args.command == "snapshot":
-            app.snapshot(replay, ticks=args.ticks, out=args.out)
+            app.snapshot(replay, ticks=args.ticks, out=args.out, brain=args.brain)
             print(f"wrote {args.out}")
     except MissingAssetError as error:
         print(f"farm: error: {error}", file=sys.stderr)
@@ -165,6 +171,8 @@ def _check_run_options(parser: argparse.ArgumentParser, args: argparse.Namespace
         parser.error("--gen, --level and --best need --run")
     if args.until_all_dead and args.empty:
         parser.error("--until-all-dead needs critters: use --random or --run")
+    if args.brain and args.empty:
+        parser.error("--brain needs critters: use --random or --run")
 
 
 def _replay(config: FarmConfig, args: argparse.Namespace):
@@ -293,6 +301,10 @@ def _add_until_all_dead(parser: argparse.ArgumentParser) -> None:
         help="play the round until every critter is dead: no tick cap, and no end while any "
         "critter is alive; until then the round is the same",
     )
+
+
+def _add_brain(parser: argparse.ArgumentParser, help: str) -> None:
+    parser.add_argument("--brain", action="store_true", help=help)
 
 
 def _add_seed(parser: argparse.ArgumentParser) -> None:

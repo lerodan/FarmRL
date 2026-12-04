@@ -12,6 +12,8 @@ brain:
 
     hidden  = tanh(inputs . w1 + b1)
     outputs = tanh(hidden . w2 + b2)
+
+`forward` returns the outputs; `layers` returns the hidden activations too, for the viewer.
 """
 
 from dataclasses import dataclass
@@ -76,15 +78,24 @@ def flatten(weights: Weights) -> np.ndarray:
     return np.concatenate([w1.reshape(n, -1), b1, w2.reshape(n, -1), b2], axis=1)
 
 
-def forward(weights: Weights, inputs: np.ndarray) -> np.ndarray:
-    """Outputs of all `n` brains, shape (n, outputs), each between -1 and 1.
+def layers(weights: Weights, inputs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Hidden activations, shape (n, hidden), and outputs, shape (n, outputs), of all `n`
+    brains, each between -1 and 1.
 
     `inputs` has shape (n, inputs): row k is what brain k senses.
     """
     w1, b1, w2, b2 = weights
     inputs = np.asarray(inputs, dtype=w1.dtype)
     hidden = np.tanh(np.einsum("ni,nih->nh", inputs, w1) + b1)
-    return np.tanh(np.einsum("nh,nho->no", hidden, w2) + b2)
+    return hidden, np.tanh(np.einsum("nh,nho->no", hidden, w2) + b2)
+
+
+def forward(weights: Weights, inputs: np.ndarray) -> np.ndarray:
+    """Outputs of all `n` brains, shape (n, outputs), each between -1 and 1.
+
+    `inputs` has shape (n, inputs): row k is what brain k senses.
+    """
+    return layers(weights, inputs)[1]
 
 
 def random_genomes(

@@ -138,8 +138,22 @@ What the window shows:
 | `+` / `-` | double or halve the speed, from ×0.25 to ×8 |
 | `r` | restart the round from tick 0 (also after it ended) |
 | `h` | highlight the next species; after the mice, nobody; then the birds again |
+| `b` | show or hide the highlighted critter's brain view |
 | `g` | show or hide the energy gauges |
 | Esc | quit |
+
+The brain view shows the highlighted critter's neural network at work. `--brain` starts the window with it on, and `b` shows or hides it:
+
+```sh
+uv run farm watch --run reference --level best --brain
+```
+
+- **Where it goes.** If the screen has room for it at the field's scale, such as a 5120 × 1440 monitor, the window gets a 760-pixel side panel for it to the right of the field (2910 × 1200 at full size). Otherwise, on a laptop for example, the view is drawn over the field's bottom-right corner, on a dark background the field shows through. The window keeps its size when `b` hides the view.
+- **Layout.** A header names the species and the critter's rank, with a star for an elite. Below it are three columns, left to right: the 16 inputs, the 16 hidden neurons and the 2 outputs. The inputs are grouped by sensor: apple, fox 1, fox 2, fence and neighbor (sin, cos and prox each), then energy. Each group's label sits next to a mark in the color of its sensor line; energy's mark is a small energy gauge.
+- **Nodes.** A node's color shows its value right now: gray at 0, shading to blue toward +1 and to red toward -1. The inputs are exactly what the critter senses at this tick. A target that is not there, such as an apple when none are left, reads 0 and stays gray.
+- **Lines.** Every line is one weight: blue if positive, red if negative, thicker and more opaque as it grows, up to a magnitude of 2. The lines stay the same while the view shows the same critter.
+- **Outputs.** Turn shows its value and direction: `+0.50 right` means that on the next tick the critter turns right at half its maximum turn rate. Throttle shows the fraction of top speed the critter moves at.
+- **Which critter.** The view follows the highlight. `h` switches it to the next species, and when the highlighted critter dies the view shows the next one. With nobody highlighted, it shows nothing.
 
 `--until-all-dead` plays the round until every critter is dead: no 180 s tick cap, and no end while a species still has critters alive. Until the tick the round would have ended, it is the same round. New foxes keep coming every 20 seconds, so it always ends; the HUD then says `no critters left`. It works with `--random` and `--run`:
 
@@ -147,10 +161,11 @@ What the window shows:
 uv run farm watch --run reference --best --until-all-dead
 ```
 
-`farm snapshot` takes the same `--run`, `--gen`, `--level`, `--best`, `--seed` and `--until-all-dead` options, and draws the stars and the highlighted bird:
+`farm snapshot` takes the same `--run`, `--gen`, `--level`, `--best`, `--seed`, `--until-all-dead` and `--brain` options, and draws the stars and the highlighted bird. With `--brain`, the brain view is always drawn over the bottom-right corner, so the PNG stays one 2150 × 1200 frame:
 
 ```sh
 uv run farm snapshot --run runs/20261202-143005_first --gen last --ticks 300 --out out/last.png
+uv run farm snapshot --run reference --level best --brain --ticks 300 --out out/brain.png
 ```
 
 ## Evaluating a run

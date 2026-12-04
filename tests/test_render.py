@@ -193,7 +193,8 @@ def gauge_row(surface_pixels: np.ndarray, x: float, y: float) -> np.ndarray:
 
 
 def test_gauge_follows_energy(pygame_display):
-    from farm.render.frame import GAUGE_EMPTY, GAUGE_FULL, draw_gauges
+    from farm.render.frame import draw_gauges
+    from farm.render.style import GAUGE_EMPTY, GAUGE_FULL
 
     world = critter_world(per_species=1)
     critters = world.critters
@@ -223,7 +224,8 @@ def test_gauge_follows_energy(pygame_display):
 
 
 def test_gauge_colors():
-    from farm.render.frame import GAUGE_EMPTY, GAUGE_FULL, GAUGE_HALF, gauge_color, gauge_fill
+    from farm.render.frame import gauge_fill
+    from farm.render.style import GAUGE_EMPTY, GAUGE_FULL, GAUGE_HALF, gauge_color
 
     assert gauge_color(1.0) == GAUGE_FULL
     assert gauge_color(0.5) == GAUGE_HALF
@@ -464,7 +466,8 @@ def star_center(world, row: int, renderer) -> tuple[int, int]:
 
 
 def test_star_with_gauges_hidden(renderer):
-    from farm.render.frame import STAR_COLOR, Overlay
+    from farm.render.frame import Overlay
+    from farm.render.style import STAR_COLOR
 
     world = critter_world(per_species=1)
     world.critters.pos[0] = (600, 600)
@@ -481,7 +484,8 @@ def test_star_with_gauges_hidden(renderer):
 
 
 def test_stars_on_top(renderer):
-    from farm.render.frame import STAR_COLOR, Overlay
+    from farm.render.frame import Overlay
+    from farm.render.style import STAR_COLOR
 
     world = critter_world(per_species=1)
     world.critters.pos[0] = (600, 600)
@@ -511,7 +515,8 @@ def sensor_scene(apples: bool = True) -> World:
 
 
 def test_lines_to_every_target(renderer, pygame_display):
-    from farm.render.frame import LINE_COLORS, RING_COLOR, Overlay, draw_sensor_lines
+    from farm.render.frame import RING_COLOR, Overlay, draw_sensor_lines
+    from farm.render.style import LINE_COLORS
 
     world = sensor_scene()
     canvas = pygame_display.Surface((2150, 1200))

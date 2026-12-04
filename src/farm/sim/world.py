@@ -7,11 +7,12 @@ vectorized operation per tick.
 import math
 from collections.abc import Mapping
 from enum import IntEnum
+from typing import NamedTuple
 
 import numpy as np
 
 from farm.config import FarmConfig
-from farm.neuro.brain import forward
+from farm.neuro.brain import Weights, forward, layers
 from farm.sim.critters import Critters, DeathCause, eat
 from farm.sim.foxes import Foxes
 from farm.sim.layout import FarmLayout
@@ -34,6 +35,17 @@ class EndReason(IntEnum):
     @property
     def text(self) -> str:
         return "few critters left" if self is EndReason.FEW_LEFT else "tick cap"
+
+
+class BrainActivity(NamedTuple):
+    """One critter's brain at one tick: what it senses and what it computes from that."""
+
+    inputs: np.ndarray
+    """The 16 senses, in input order (`INPUT_NAMES`), shape (16,)."""
+    hidden: np.ndarray
+    """Hidden activations, shape (hidden,)."""
+    outputs: np.ndarray
+    """Turn and throttle outputs, each between -1 and 1, shape (2,)."""
 
 
 class RoundOverError(RuntimeError):
@@ -128,6 +140,16 @@ class World:
         (`TARGET_KINDS`), or None for an absent target. The viewer draws these as lines.
         """
         return self.find_targets().points(self.critters.pos, row)
+
+    def brain_activity(self, row: int) -> BrainActivity:
+        """The brain of the critter at `row` right now: its senses, and the hidden and output
+        activations computed from them. These outputs are the ones the next `step()` acts on.
+        """
+        c = self.critters
+        weights = Weights(*(w[row : row + 1] for w in c.weights))
+        inputs = self.sense()[row : row + 1]
+        hidden, outputs = layers(weights, inputs)
+        return BrainActivity(inputs[0], hidden[0], outputs[0])
 
     def step(self) -> None:
         """Advance the world by one tick.
