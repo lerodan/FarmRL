@@ -806,7 +806,19 @@ def test_overriding_two_parameters(tmp_path):
     expected["foxes"]["count"] = 3
     expected["critters"]["species"][2]["max_energy_s"] = 20.0
     assert saved == json.loads(json.dumps(expected))
-    assert replay.generation(load_run(run_dir), 0).new_world().foxes.count == 3
+    world = replay.generation(load_run(run_dir), 0).new_world()
+    while world.tick < 150:  # the third and last fox comes in through the gate at tick 150
+        world.step()
+    assert world.foxes.count == 3
+
+
+def test_overriding_the_fox_entry(tmp_path):
+    result = train_with(tmp_path, "foxes.entry=corners")
+
+    assert result.returncode == 0, result.stderr
+    (run_dir,) = tmp_path.iterdir()
+    saved = json.loads((run_dir / "config.json").read_text())["config"]
+    assert saved["foxes"]["entry"] == "corners"
 
 
 def test_the_same_parameter_twice(tmp_path):
@@ -828,6 +840,7 @@ def test_the_same_parameter_twice(tmp_path):
         ("critters.species.cat.speed=5", "critters.species.cat"),
         ("evolution.parents=50", "evolution.parents"),
         ("foxes.count", "--set"),
+        ("render.decoration_density=0.2", "render.decoration_density"),
     ],
 )
 def test_invalid_overrides(tmp_path, override, named):

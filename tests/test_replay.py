@@ -63,7 +63,7 @@ def test_run_trained_with_other_parameters(tmp_path):
     r = replay.generation(trained(tmp_path / "run", config, generations=1), 0)
     assert FarmConfig().foxes.count == 4
     assert r.config == config
-    assert len(r.new_world().foxes.pos) == 3
+    assert r.new_world().config.foxes.count == 3
 
 
 def test_same_deaths_at_the_same_ticks(run):
@@ -72,6 +72,26 @@ def test_same_deaths_at_the_same_ticks(run):
     assert r.seed == int(saved.round_seeds[0])
     assert r.label == "gen 1"
     assert_reproduces(play(r), saved)
+
+
+def test_a_run_saved_before_the_gate(tmp_path):
+    """A run trained with the corners, saved before `foxes.entry` existed, still loads with the
+    corners and replays as it was trained."""
+    import json
+    from dataclasses import replace
+
+    config = replace(TEN, foxes=replace(TEN.foxes, entry="corners"))
+    path = tmp_path / "old"
+    trained(path, config, generations=2)
+    saved = json.loads((path / "config.json").read_text())
+    del saved["config"]["foxes"]["entry"], saved["config"]["foxes"]["entry_gap_s"]
+    (path / "config.json").write_text(json.dumps(saved))
+
+    old = load_run(path)
+    assert old.config == config
+    r = replay.generation(old, 1)
+    assert r.new_world().foxes.count == 4  # in the corners from tick 0
+    assert_reproduces(play(r), old.generation(1))
 
 
 def test_the_last_generation(run):

@@ -1,10 +1,11 @@
 """Draw one full-resolution frame of the world.
 
 The window, snapshots and (in S8) the video recorder all use this, so they show the
-same pixels. Layers, bottom to top: background, apples, critters with their heading
-markers, foxes, the highlighted critter's ring and sensor lines, the critters' energy
-gauges, the stars over the elites, HUD, and the highlighted critter's brain view in the
-bottom-right corner when asked for. The watch window's side panel, which shows the brain
+same pixels. Layers, bottom to top: background (lawn, dirt courtyard, fence, the gate's
+posts), the gate's leaves, apples, critters with their heading markers, foxes (each kind
+over its own shadows), the highlighted critter's ring and sensor lines, the critters'
+energy gauges, the stars over the elites, HUD, and the highlighted critter's brain view in
+the bottom-right corner when asked for. The watch window's side panel, which shows the brain
 view beside the frame instead, is drawn by `FrameRenderer.render_panel`.
 """
 
@@ -18,7 +19,7 @@ import pygame
 from farm.config import FarmConfig
 from farm.neuro.brain import Weights
 from farm.render.assets import Assets
-from farm.render.background import render_background
+from farm.render.background import gate_rect, render_background, vignette
 from farm.render.brain_view import (
     BACKGROUND,
     MUTED_TEXT_COLOR,
@@ -27,16 +28,26 @@ from farm.render.brain_view import (
     BrainDrawing,
     BrainPainter,
 )
+from farm.render.gate import GateLeaves, gate_arrivals, gate_openness
 from farm.render.style import LINE_COLORS, gauge_color, make_star
 from farm.sim.critters import Critters
 from farm.sim.layout import FarmLayout
 from farm.sim.world import EndReason, World
 
-HUD_TOP = 3
-"""The HUD sits centered in the strip above the top wall, so it hides no corner opening."""
-HUD_PADDING = 6
-HUD_BACKGROUND = (20, 20, 20, 170)
-HUD_TEXT_COLOR = (245, 245, 245)
+HUD_TOP = 4
+"""The HUD pill sits centered over the top fence, away from the gate and the corners."""
+HUD_PADDING = (14, 7)
+HUD_BACKGROUND = (28, 32, 24, 185)
+HUD_TEXT_COLOR = (250, 248, 240)
+
+SHADOW_COLOR = (25, 35, 15)
+SHADOW_PADDING = 6
+SHADOW_BLUR = 3
+SHADOW_ALPHA = {"apple": 60, "critter": 70, "fox": 80}
+APPLE_SHADOW_DROP = 0.42
+"""How far below an apple's center its shadow is, in sprite heights."""
+BODY_SHADOW_DROP = 0.8
+"""How far below a critter's or a fox's center its shadow is, in body radii."""
 
 MARKER_COLOR = (35, 35, 35)
 MARKER_REACH = 5
@@ -60,7 +71,7 @@ RING_GAP = 6
 """How far the highlight ring sits outside the critter's body."""
 RING_WIDTH = 3
 RING_COLOR = (225, 30, 200)
-"""Magenta: no sensor line uses it, and it stands out on the pale ground and on the sprites."""
+"""Magenta: no sensor line uses it, and it stands out on the lawn, the dirt and the sprites."""
 
 BRAIN_OVERLAY_SIZE = (640, 400)
 """The brain view's corner overlay, in frame pixels."""
@@ -131,6 +142,22 @@ def gauge_fill(fraction: float) -> int:
     return round(GAUGE_WIDTH * min(max(fraction, 0.0), 1.0))
 
 
+@dataclass(frozen=True)
+class Shadow:
+    """A soft shadow, drawn centered `drop` pixels below each sprite of one kind."""
+
+    sprite: pygame.Surface
+    drop: float
+
+
+def make_shadow(width: float, alpha: int, drop: float) -> Shadow:
+    """A blurred dark ellipse 0.85 x `width` wide, flatter than it is wide."""
+    w, h = round(0.85 * width), max(4, round(0.30 * width))
+    surface = pygame.Surface((w + 2 * SHADOW_PADDING, h + 2 * SHADOW_PADDING), pygame.SRCALPHA)
+    pygame.draw.ellipse(surface, (*SHADOW_COLOR, alpha), (SHADOW_PADDING, SHADOW_PADDING, w, h))
+    return Shadow(pygame.transform.gaussian_blur(surface, SHADOW_BLUR), drop)
+
+
 class FrameRenderer:
     """Holds the pre-rendered background and draws frames on top of it."""
 
@@ -139,8 +166,23 @@ class FrameRenderer:
             pygame.font.init()
         self.assets = assets
         self.radius = config.critters.radius
-        self.background = render_background(layout, assets, config.render)
+        self.background = render_background(layout, assets, config.render, config.foxes.entry)
         self.frame = self.background.copy()
+        self.gate = gate_rect(layout, assets.fence.get_height(), assets.gate.get_size())
+        """Where the gate is drawn."""
+        shade = vignette(*self.gate.center, self.background.get_size())
+        self.leaves = GateLeaves(assets.gate, float(shade))
+        apple = assets.apple
+        sizes = {
+            "apple": (apple.get_width(), APPLE_SHADOW_DROP * apple.get_height()),
+            "critter": (2 * self.radius, BODY_SHADOW_DROP * self.radius),
+            "fox": (2 * config.foxes.radius, BODY_SHADOW_DROP * config.foxes.radius),
+        }
+        self.shadows = {
+            kind: make_shadow(width, SHADOW_ALPHA[kind], drop)
+            for kind, (width, drop) in sizes.items()
+        }
+        """One shadow per kind of sprite, drawn under its sprites."""
         self.font = pygame.font.Font(None, config.render.hud_font_size)
         self.star = make_star(STAR_SIZE)
         self.show_gauges = True
@@ -157,11 +199,16 @@ class FrameRenderer:
         """Draw the world at its current tick. The returned surface is reused by the next call."""
         overlay = overlay or Overlay()
         self.frame.blit(self.background, (0, 0))
-        draw_apples(self.frame, world.apple_positions(), self.assets.apple)
+        self.leaves.draw(self.frame, self.gate, self.gate_openness(world))
+        apples = world.apple_positions()
+        draw_shadows(self.frame, apples, self.shadows["apple"])
+        draw_apples(self.frame, apples, self.assets.apple)
         alive, deaths = (), ()
         c = world.critters
         if c is not None:
+            draw_shadows(self.frame, c.pos[c.alive], self.shadows["critter"])
             draw_critters(self.frame, c, self.assets.critters)
+            draw_shadows(self.frame, world.foxes.pos, self.shadows["fox"])
             draw_foxes(self.frame, world.foxes.pos, self.assets.fox)
             row = overlay.highlight
             if row is not None and c.alive[row]:
@@ -191,6 +238,13 @@ class FrameRenderer:
             rect = brain_overlay_rect(self.frame.get_size())
             self.brain_drawing = self._draw_brain(self.frame, rect, world, overlay, OVERLAY_ALPHA)
         return self.frame
+
+    @staticmethod
+    def gate_openness(world: World) -> float:
+        """How open the gate is in `world` at its current tick: closed on the empty farm."""
+        if world.foxes is None:
+            return 0.0
+        return gate_openness(world.tick, gate_arrivals(world.config, world.tick))
 
     def render_panel(self, world: World, overlay: Overlay) -> pygame.Surface:
         """The side panel at the world's current tick: the highlighted critter's brain view, or
@@ -247,6 +301,13 @@ def brain_overlay_rect(frame_size: tuple[int, int]) -> pygame.Rect:
     return rect
 
 
+def draw_shadows(
+    surface: pygame.Surface, positions: np.ndarray, shadow: Shadow
+) -> list[pygame.Rect]:
+    """Draw `shadow` under each position; return the rectangles drawn."""
+    return _draw_centered(surface, np.asarray(positions) + (0.0, shadow.drop), shadow.sprite)
+
+
 def draw_apples(
     surface: pygame.Surface, positions: np.ndarray, sprite: pygame.Surface
 ) -> list[pygame.Rect]:
@@ -301,8 +362,8 @@ def draw_foxes(
 ) -> list[pygame.Rect]:
     """Draw each fox upright, centered on its position; return the rectangles drawn.
 
-    Foxes are drawn wherever they are, waiting in an opening or inside, with no heading
-    marker and no gauge.
+    Foxes are drawn wherever they are, standing in an opening or inside, from the tick they
+    arrive, with no heading marker and no gauge.
     """
     return _draw_centered(surface, positions, sprite)
 
@@ -378,11 +439,12 @@ def draw_sensor_lines(
 
 
 def draw_hud(surface: pygame.Surface, font: pygame.font.Font, text: str) -> None:
+    """The HUD line in a dark, rounded pill at the top center of the frame."""
     label = font.render(text, True, HUD_TEXT_COLOR)
+    pad_x, pad_y = HUD_PADDING
     box = pygame.Surface(
-        (label.get_width() + 2 * HUD_PADDING, label.get_height() + 2 * HUD_PADDING),
-        pygame.SRCALPHA,
+        (label.get_width() + 2 * pad_x, label.get_height() + 2 * pad_y), pygame.SRCALPHA
     )
-    box.fill(HUD_BACKGROUND)
-    box.blit(label, (HUD_PADDING, HUD_PADDING))
+    pygame.draw.rect(box, HUD_BACKGROUND, box.get_rect(), border_radius=box.get_height() // 2)
+    box.blit(label, (pad_x, pad_y))
     surface.blit(box, box.get_rect(midtop=(surface.get_width() // 2, HUD_TOP)))

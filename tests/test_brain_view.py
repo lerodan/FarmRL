@@ -255,7 +255,9 @@ def renderer(pygame_display):
     from farm.sim.layout import FarmLayout
 
     config = FarmConfig()
-    return FrameRenderer(config, FarmLayout.from_config(config.world), load_assets(config))
+    return FrameRenderer(
+        config, FarmLayout.from_config(config.world, config.foxes.entry), load_assets(config)
+    )
 
 
 @pytest.fixture(scope="module")

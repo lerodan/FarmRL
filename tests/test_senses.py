@@ -140,8 +140,15 @@ def test_two_nearest_of_four_foxes():
     assert x[0, FOX_2] == approx(-1, 0, 1 - 200 / D)
 
 
-def test_foxes_waiting_in_the_openings():
+def test_before_the_first_fox():
     config = FarmConfig()
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    assert world.foxes.count == 0  # no fox comes in through the gate before tick 90
+    assert not world.sense()[:, 3:9].any()
+
+
+def test_foxes_waiting_in_the_openings():
+    config = FarmConfig(foxes=FoxConfig(entry="corners"))
     world = World(config, seed=0, genomes=random_population(config, 0))
     x = world.sense()
     openings = np.array(world.layout.openings)
@@ -156,9 +163,13 @@ def test_foxes_waiting_in_the_openings():
 def test_a_single_fox():
     config = FarmConfig(foxes=FoxConfig(count=1))
     world = World(config, seed=0, genomes=random_population(config, 0))
+    while world.tick < 90:
+        world.step()
+    assert world.foxes.pos.tolist() == [[1075.0, 1175.0]]  # standing in the gate
     x = world.sense()
-    dist = np.linalg.norm(world.critters.pos - np.array([25.0, 25.0]), axis=1)
-    assert x[:, FOX_1][:, 2] == pytest.approx(1 - dist / D, abs=1e-6)
+    alive = world.critters.alive
+    dist = np.linalg.norm(world.critters.pos - np.array([1075.0, 1175.0]), axis=1)
+    assert x[alive][:, FOX_1][:, 2] == pytest.approx(1 - dist[alive] / D, abs=1e-6)
     assert not x[:, FOX_2].any()
 
 
@@ -186,6 +197,18 @@ def test_near_the_right_and_bottom_fence():
     assert right[0, FENCE] == approx(0, 1, 1 - 40 / D)
     bottom = inputs([(1000, 1130, EAST)])
     assert bottom[0, FENCE] == approx(1, 0, 1 - 20 / D)
+
+
+def test_in_front_of_the_gate():
+    # The gate is an opening, but critters cannot leave the area inside the fence, so the
+    # gate counts as fence.
+    config = FarmConfig()
+    world = World(config, seed=0, genomes=random_population(config, 0))
+    world.critters.pos[0] = (1075, 1100)
+    world.critters.heading[0] = EAST
+    assert world.layout.gate is not None
+    assert world.sense()[0, FENCE] == approx(1, 0, 1 - 50 / D)
+    assert world.sensed_targets(0)["fence"] == pytest.approx((1075, 1150))
 
 
 # --- nearest other critter ---

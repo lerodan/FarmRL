@@ -91,7 +91,7 @@ def test_a_run_trained_with_other_parameters(tmp_path):
     for row in rows:
         block = with_three.of_species(row.species)
         assert row.mean_life_ticks == pytest.approx(with_three.ticks_alive[block].mean())
-    assert replay.generation(other, 0).new_world().foxes.count == 3
+    assert replay.generation(other, 0).new_world().config.foxes.count == 3
 
 
 def test_a_generation_read_from_a_level(run, tmp_path):
@@ -107,8 +107,8 @@ def test_generation_not_available(run, tmp_path):
     with pytest.raises(ev.EvaluationError, match=r"generation 80 .*available: 0 to 2\)"):
         ev.resolve_generations(run, [0, 80])
     kept = without_generation_files(run, tmp_path)
-    with pytest.raises(ev.EvaluationError, match=r"generations 1, 7 "):
-        ev.resolve_generations(load_run(kept.path), [0, 1, 7])
+    with pytest.raises(ev.EvaluationError, match=r"generations 7, 9 "):
+        ev.resolve_generations(load_run(kept.path), [0, 7, 9])
 
 
 # --- 2.3 improvement, criterion and file ---

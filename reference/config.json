@@ -56,7 +56,9 @@
       "grace_s": 3.0,
       "rest_s": 1.0,
       "max_turn": null,
-      "new_fox_every_s": 20.0
+      "new_fox_every_s": 20.0,
+      "entry": "gate",
+      "entry_gap_s": 1.0
     },
     "round": {
       "max_ticks": 5400,
@@ -71,7 +73,6 @@
     },
     "render": {
       "decoration_seed": 7,
-      "decoration_density": 0.15,
       "hud_font_size": 22
     }
   }

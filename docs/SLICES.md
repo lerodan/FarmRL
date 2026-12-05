@@ -11,10 +11,11 @@ Delivery order for [PRD.md](PRD.md). Each slice is a thin vertical cut: it ends 
 | S5 | Watch any generation | `s5-watch-generation` | Replay generation 0, then generation 50, and see the difference |
 | S6 | Balance and benchmark | `s6-balance-benchmark` | `farm eval` shows every species living 3× longer |
 | S7 | Brain view | `s7-brain-view` | A side panel shows the highlighted critter's network firing |
+| S7a | Farm art and the gate | `s7a-farm-art` | The gate opens and the foxes come in one at a time, on a cartoon farm |
 | S8 | Videos and charts | `s8-videos-charts` | 1920 × 1080 `.mp4` files for milestone generations, and charts |
 | S9 | Presentation | `s9-presentation` | The reveal.js deck opens in a browser and plays the videos |
 
-S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result convincing. S7–S9 produce the presentation material.
+S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result convincing. S7, S7a, S8 and S9 produce the presentation material.
 
 ---
 
@@ -163,6 +164,29 @@ S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result conv
 
 ---
 
+## S7a — Farm art and the gate
+
+**Goal:** Make the farm look like a cartoon farm before the videos are recorded, and let the foxes come in through a gate.
+
+**Delivers**
+- New art in `assets/`: grass, dirt, a wooden fence and a gate. The gray sketch tiles are removed.
+- A lawn painted from smooth noise in the grass art's colors, with tufts cut from it: no tile grid shows. The courtyard becomes one dirt patch with rounded corners. A gentle vignette darkens the edges.
+- A wooden fence along the border, closed at the corners, and a gate in the middle of the bottom fence.
+- Foxes come in through the gate: none on the field during the grace period, then one at a time, 1 s apart, and each new fox every 20 s through the gate too. The gate opens just before each fox arrives and closes after it, animated from the one gate image.
+- `foxes.entry` (`gate`, the default, or `corners`) and `foxes.entry_gap_s`. Runs saved before S7a load with `corners` and play as they were trained.
+- Soft shadows under apples, critters and foxes, and a rounded HUD.
+- `render.decoration_density` removed; older runs that hold it still load.
+- The reference run trained again with the gate, and evaluated.
+
+**Done when**
+- The reference run, trained again with the gate, meets criterion S1 for every species.
+- Watching it shows the farm as in the chosen prototype (`out/visual/n6.png`), with the gate opening for each fox.
+- `uv run pytest` passes.
+
+**Depends on:** S7.
+
+---
+
 ## S8 — Videos and charts
 
 **Goal:** Produce the media files for the slides.
@@ -177,7 +201,7 @@ S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result conv
 - The milestone videos and charts for the reference run exist and play or open correctly.
 - A recorded video matches the watched replay of the same generation and seed.
 
-**Depends on:** S6 (reference run) and S7 (brain view overlay).
+**Depends on:** S6 (reference run), S7 (brain view overlay) and S7a (the farm art, the gate and the reference run trained with it).
 
 ---
 

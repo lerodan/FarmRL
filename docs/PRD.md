@@ -2,7 +2,7 @@
 
 ## 1. Summary
 
-A small fenced farm where three species of **critters** (birds, rabbits and mice) must eat apples that appear on the grass while avoiding **foxes** that break in through the corners. Each critter is controlled by its own small neural network. Nobody trains the networks with gradients, and nobody tells the critters what to do. Each species runs its own **genetic algorithm**: the critters that survive longest breed the next generation of their species. After a few hundred generations, each species has evolved its own survival strategy.
+A small fenced farm where three species of **critters** (birds, rabbits and mice) must eat apples that appear on the grass while avoiding **foxes** that come in through a gate in the fence. Each critter is controlled by its own small neural network. Nobody trains the networks with gradients, and nobody tells the critters what to do. Each species runs its own **genetic algorithm**: the critters that survive longest breed the next generation of their species. After a few hundred generations, each species has evolved its own survival strategy.
 
 The POC exists to **teach how reinforcement learning works**, through a technical presentation with videos of the critters at different stages of evolution. The game does not need to be playable.
 
@@ -62,9 +62,9 @@ All values in this section are defaults in a config file. Slice S6 tuned them so
 ### 4.1 World
 
 - 2150 × 1200 units, close to 16:9 so the farm fills a slide; one unit is one pixel at full resolution. The world diagonal is about 2460.
-- Drawn as a grid of 50 px tiles (43 × 24), scaled from the 64 px source tiles.
+- Laid out as a grid of 50 px tiles (43 × 24): the fence, the gate and the courtyard follow tile boundaries. The ground is drawn without a visible grid (§8.1).
 - A fence one tile thick runs around the border, so the area inside the fence is 2050 × 1100. Critters are clamped inside it.
-- A gap in the fence at each of the four corners is where foxes enter.
+- A gate in the middle of the bottom fence, three tiles wide, is where foxes come in. The fence is closed at the corners. Runs trained before the gate (S7a) keep a gap at each of the four corners instead (§4.4).
 - Fixed time step: 30 ticks per simulated second. Videos play at 30 fps, so one tick is one frame.
 - The simulation core is pure numpy and does not import pygame.
 - Every round is fully determined by a seed. The same genomes plus the same seed replay the identical round.
@@ -99,7 +99,7 @@ Shared by all species:
 | Maximum turn rate | 0.2 rad/tick |
 
 - Each critter has a species, position, heading, energy and brain.
-- All critters spawn inside a central courtyard (stone tiles), at random positions and headings. Species are mixed.
+- All critters spawn inside a central courtyard (a dirt patch), at random positions and headings. Species are mixed.
 - **Soft collision**: critters cannot overlap. Overlapping bodies push each other apart, across all species. Without this, critters of the same species, with near-identical brains, would end up stacked on top of each other and moving as a single body.
 - A critter dies when its energy reaches 0 (**starved**) or when a fox touches it (**caught**). The cause and tick of death are recorded.
 
@@ -109,13 +109,15 @@ Apples are plentiful: the field can make more energy than 120 critters burn. A c
 
 | Parameter | Default |
 | --- | --- |
-| Number of foxes | 4, one per corner |
-| Entry | Through the corner gaps after a 3 s grace period |
-| New foxes | One every 20 s after the grace period, through the next corner in turn: 12 foxes by 180 s |
+| Number of foxes | 4 at the start |
+| Entry | Through the gate after a 3 s grace period, one at a time, 1 s apart |
+| New foxes | One every 20 s after the grace period, through the gate: 12 foxes by 180 s |
 | Body radius | 20 px |
 | Speed | 4.5 px/tick |
 | Cooldown after a catch | 30 ticks (1 s), standing still |
 
+- No fox is on the field during the grace period. Each fox appears in the gate when it arrives, walks straight in to the point just inside it, then chases. The gate opens before each fox and closes after it.
+- `foxes.entry` says where the foxes come in: `gate` by default, or `corners`. A run saved before the gate has no `foxes.entry` and loads with `corners`: four foxes wait in the corner gaps from tick 0 and new foxes take the corners in turn, so it replays and evaluates as it was trained.
 - Foxes do not eat, do not starve, and have no neural network.
 - Fox AI: every tick, move straight toward the nearest living critter, of any species.
 - A fox catches one critter per touch.
@@ -125,8 +127,8 @@ Apples are plentiful: the field can make more energy than 120 critters burn. A c
 
 ### 4.5 Round lifecycle
 
-1. Spawn critters (one per genome) in the courtyard and the initial apples. Foxes wait outside the corners.
-2. Each tick: sense, think (batched forward pass), act, resolve collisions, move foxes (after the grace period), resolve catches, bring in a new fox (every 20 s), resolve eating, drain energy, resolve starvation, spawn apples.
+1. Spawn critters (one per genome) in the courtyard and the initial apples. No fox is on the field yet.
+2. Each tick: sense, think (batched forward pass), act, resolve collisions, move foxes (after the grace period), resolve catches, bring in the foxes due this tick through the gate (the first four 1 s apart, then one every 20 s), resolve eating, drain energy, resolve starvation, spawn apples.
 3. The round ends when **every species has 2 or fewer critters alive**, or when it reaches the **tick cap** (5400 ticks = 180 s).
 
 A generation may play more than one round, each with a different seed, and average the fitness across them. This reduces luck at a proportional cost in training time. Default: 1 round per generation; S6 kept it (§13).
@@ -231,14 +233,15 @@ runs/<timestamp>_<name>/
 
 | File in `assets/` | Use |
 | --- | --- |
-| `grass.png` | Ground |
-| `floor_plants.png`, `plants.png` | Decoration layer over the ground, placed at random from a fixed seed so every video shows the same farm. Decoration only, with no effect on the simulation. |
-| `tiles_center.png` | Stone courtyard in the center, where critters spawn |
-| `floor_wall_damaged.png` | Fence, straight segment, rotated per side so the wall faces the inside |
-| `floor_wall_edge.png` | Not used: the corners of the fence are openings |
+| `grass.png` | The lawn: painted from smooth noise in the grass art's colors, with grass tufts cut from it, so no tile grid shows and nothing repeats |
+| `dirt.png` | The courtyard in the center, where critters spawn: one dirt patch with rounded corners, painted in the dirt art's colors (the file itself is not loaded) |
+| `fence.png` | Wooden fence segment with a post at each end: laid along the border with neighbors sharing a post, turned 90° on the sides, closed at the corners |
+| `gate.png` | The gate in the middle of the bottom fence. Its posts are drawn with the fence; its two leaves narrow toward their hinges as the gate opens for each fox |
 | `bird.png`, `rabbit.png`, `mouse.png` | Critter sprites, one per species |
 | `fox.png` | Fox sprite |
 | `Glossy Red Apple Icon.png` | Apple (renamed to `apple.png` in S1) |
+
+The lawn's patches and tufts and the courtyard's are placed from a fixed seed (`render.decoration_seed`), so every round and every video shows the same farm; they are decoration only, with no effect on the simulation. A gentle vignette darkens the field toward its edges, and each apple, critter and fox casts a soft shadow.
 
 The animal sprites are 284 px source images. They are scaled down once at load time to the body sizes above: critters are drawn 28 px wide, foxes 40 px. At these sizes the species stay easy to tell apart (yellow bird, dark gray rabbit, light gray mouse with pink ears, orange fox).
 
@@ -303,11 +306,11 @@ The animal sprites are 284 px source images. They are scaled down once at load t
 - S4 (reproducibility): replaying a saved generation with its saved seeds reproduces the training results, tick for tick.
 - S5 (deliverables): the repo contains the trained `best.npz`, the milestone videos, the charts, and the reveal.js presentation.
 
-Measured in S6 on the reference run (`reference/`, §7):
+Measured on the reference run (`reference/`, §7), trained in S6 and again in S7a, when the foxes started to come in through the gate:
 
-- S1: met. From generation 0 to generation 299, the mean lifetime grows ×3.79 for the bird (19.9 s to 75.5 s), ×3.53 for the rabbit (22.0 s to 77.7 s) and ×3.45 for the mouse (30.5 s to 105.1 s). Run seed 1 also meets it with the same configuration; its weakest result is ×3.51.
-- S2: met. The user watched the reference run's `best` and `dumb` levels and its best mix, and saw the trained critters flee the foxes, unlike those of generation 0.
-- S3: met. Training took 12.7 minutes for 300 generations on an Apple M5 Max, 2.55 s per round on average. One round of generation 299, which runs to the 180 s tick cap, takes 2.6 to 2.8 s.
+- S1: met. From generation 0 to generation 299, the mean lifetime grows ×3.90 for the bird (21.1 s to 82.3 s), ×3.40 for the rabbit (21.9 s to 74.4 s) and ×3.57 for the mouse (28.5 s to 101.7 s). Run seed 1 also meets it with the same configuration; its weakest result is ×3.45.
+- S2: met. The user watched the reference run's `best` and `dumb` levels and its best mix, and saw the trained critters flee the foxes, unlike those of generation 0. Checked again on the run trained in S7a: in the `best` level the critters eat and flee the foxes coming in through the gate.
+- S3: met. Training took 11.3 minutes for 300 generations on an Apple M5 Max, 2.25 s per round on average. One round of generation 299, which runs to the 180 s tick cap, takes 2.7 s.
 - S4: met. The `best` level, replayed with its saved round seed, reproduces its saved results (`tests/test_reference.py` checks it). Training again with the same command rebuilds the same run, byte for byte.
 
 ## 12. Risks and mitigations
@@ -316,16 +319,17 @@ Measured in S6 on the reference run (`reference/`, §7):
 | --- | --- |
 | Balance is off: foxes catch everyone, or nobody | All parameters live in config; S6 is a dedicated tuning slice. |
 | One species dominates, or another always dies first | Species trade-offs are tuned in S6; each species is ranked only against itself, so a weak species still evolves. |
-| Lucky spawns reward bad brains | Central spawn, foxes from the corners after a grace period, top-K parent pool, elites re-tested every round, optional multiple rounds per generation. |
+| Lucky spawns reward bad brains | Central spawn, foxes through the gate after a grace period, top-K parent pool, elites re-tested every round, optional multiple rounds per generation. |
 | Rounds never end once critters get good | Tick cap of 5400 (180 s). |
 | Critters merge into one body | Soft collision and the nearest-critter sensor. |
 | Foxes merge into one pack | Fox soft collision; S6 can make each fox pick a different target if needed. |
 | Training is too slow in pure Python | Fully vectorized numpy tick, no per-critter Python loops; profile in S4. |
 
-## 13. Questions decided in S6
+## 13. Questions decided in S6 and S7a
 
 - **Difficulty over generations: fixed.** Criterion S1 compares generation 0 with the final generation on the same farm, and the skill levels are picked from a fitness curve that assumes a fixed farm.
 - **Fox turn-rate limit: none.** A limit of 0.1 rad per tick did not help the birds learn to escape, which was the reason to consider it. The birds needed a larger energy reserve instead (15 s rather than 10 s). The limit stays available as `foxes.max_turn`, off by default.
 - **Rounds per generation: 1.** Two rounds per generation made learning more reliable, but doubled the training time. The larger bird reserve gave the same reliability with one round.
 - **Scarcer food late in the round: no.** The field fills with apples late in the round, because fewer critters are left to eat them. A lower apple cap stopped the field from filling, but it did not make hunger matter late in the round. The survivors still live or die by escaping the foxes. The cap stays at 200.
 - **New foxes during the round: yes, one every 20 s.** As the critters learned to escape, about a third of them lived to the 180 s tick cap, and the better they got, the longer the rounds would go on. A new fox now comes in through a corner every 20 s. With it, the mouse, the slowest species, no longer learned enough (×2.56 instead of ×3), so its speed went from 5.75 to 6.25, still below the rabbit's. Most rounds of a trained generation still reach the 180 s cap, but with about 1 critter in 11 alive instead of 1 in 3. Older runs, saved before this rule, still play without new foxes.
+- **Foxes come in through a gate: yes (S7a).** With the new farm art came a gate in the middle of the bottom fence, and the foxes now use it instead of the four corners: no fox is on the field during the 3 s grace period, then the first four come in one at a time, 1 s apart, and each new fox comes in through the gate every 20 s. The gate opens for each of them, so the danger reads at a glance in a video. Trained with the S6 parameters unchanged, the critters still meet S1 on run seeds 0 and 1, with ×3.40 and ×3.45 for the weakest species, so no parameter was tuned. Runs trained before the gate have no `foxes.entry` and load with `corners`, so they still play as they were trained.

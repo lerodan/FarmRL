@@ -5,7 +5,7 @@ A neuroevolution proof of concept. Critters of three species live on a fenced fa
 - What the POC must do and why: [docs/PRD.md](docs/PRD.md)
 - Delivery order, slice by slice: [docs/SLICES.md](docs/SLICES.md)
 
-Current state: slice S6. Critters of three species sense, think with neural networks, move, eat, starve and get caught by scripted foxes, four at first and one more every 20 seconds. A round ends on its own and scores each critter by how long it lived, and `farm train` evolves the networks over generations, one genetic algorithm per species. Any saved generation, or one of a run's five skill levels, can be replayed in a window, with stars over the elites and the highlighted critter's sensor lines. `farm eval` measures how much longer evolved critters live, on rounds that training never plays. The farm's parameters are tuned so that every species learns: in the [reference run](#the-reference-run) kept in `reference/`, critters of generation 299 live 3.4 to 3.8 times longer than those of generation 0.
+Current state: slice S7a. Critters of three species sense, think with neural networks, move, eat, starve and get caught by scripted foxes, which come in through a gate in the fence, four at first and one more every 20 seconds. A round ends on its own and scores each critter by how long it lived, and `farm train` evolves the networks over generations, one genetic algorithm per species. Any saved generation, or one of a run's five skill levels, can be replayed in a window on a cartoon farm, with stars over the elites, the highlighted critter's sensor lines and its brain view. `farm eval` measures how much longer evolved critters live, on rounds that training never plays. The farm's parameters are tuned so that every species learns: in the [reference run](#the-reference-run) kept in `reference/`, critters of generation 299 live 3.4 to 3.9 times longer than those of generation 0.
 
 ## Setup
 
@@ -24,7 +24,7 @@ uv run farm watch --empty
 uv run farm watch --empty --seed 7 --scale 0.5
 ```
 
-Watch one round with 120 critters (40 birds, 40 rabbits, 40 mice) with random generation-0 brains. Four foxes wait in the corner openings for 3 seconds, then walk in and chase the nearest critter; after each catch a fox rests for one second. Every 20 seconds after that, one more fox comes in through the next corner, so the farm gets more dangerous as the round goes on. The critters wander, bump into each other, and some eat, but most starve or get caught: nobody has evolved yet. The round ends when every species is down to 2 critters or fewer, or after 180 simulated seconds (5400 ticks); the window then stops on the last frame until you close it. The HUD shows the tick, the apples, the critters alive per species, the deaths by cause, and why the round ended. One critter is highlighted, with lines to what its sensors read (see [Watching a run](#watching-a-run) for the keys):
+Watch one round with 120 critters (40 birds, 40 rabbits, 40 mice) with random generation-0 brains. For 3 seconds no fox is on the field; then the gate in the bottom fence opens and four foxes come in one at a time, 1 second apart, and chase the nearest critter; after each catch a fox rests for one second. Every 20 seconds after that, the gate opens again for one more fox, so the farm gets more dangerous as the round goes on. The critters wander, bump into each other, and some eat, but most starve or get caught: nobody has evolved yet. The round ends when every species is down to 2 critters or fewer, or after 180 simulated seconds (5400 ticks); the window then stops on the last frame until you close it. The HUD shows the tick, the apples, the critters alive per species, the deaths by cause, and why the round ended. One critter is highlighted, with lines to what its sensors read (see [Watching a run](#watching-a-run) for the keys):
 
 ```sh
 uv run farm watch --random
@@ -209,29 +209,29 @@ uv run farm watch --run reference --level dumb
 uv run farm watch --run reference --best
 ```
 
-Its levels are generations 0, 15, 50, 124 and 299, so `--gen` takes those numbers or `last`. With `--until-all-dead`, the `best` level's round goes on to 276 s, with 17 foxes at the end, and the best mix's to 363 s.
+Its levels are generations 0, 12, 40, 94 and 299, so `--gen` takes those numbers or `last`. With `--until-all-dead`, the `best` level's round goes on to 264 s, with 17 foxes at the end, and the best mix's to 141 s.
 
 Its evaluation, `reference/eval.csv`, meets criterion S1 for every species:
 
 ```text
 eval: reference, 10 seeds
  gen  species   life (s)       apples  caught  starved  alive  round (s)
-   0  bird       19.9 ± 1.2      4.32    18.3     21.3    0.4       47.4
-   0  rabbit     22.0 ± 1.0      3.30    23.2     16.3    0.5       47.4
-   0  mouse      30.5 ± 1.6      3.33    34.0      4.0    2.0       47.4
- 299  bird       75.5 ± 10.7    43.70    27.1     11.0    1.9      180.0
- 299  rabbit     77.7 ± 10.7    27.01    30.4      7.4    2.2      180.0
- 299  mouse     105.1 ± 9.4     24.38    22.4     10.5    7.1      180.0
+   0  bird       21.1 ± 0.9      4.75    19.8     19.7    0.5       50.0
+   0  rabbit     21.9 ± 1.1      3.30    26.5     12.8    0.7       50.0
+   0  mouse      28.5 ± 0.7      3.65    36.1      1.9    2.0       50.0
+ 299  bird       82.3 ± 8.0     50.82    31.3      5.7    3.0      179.2
+ 299  rabbit     74.4 ± 9.3     24.12    26.7     10.9    2.4      179.2
+ 299  mouse     101.7 ± 8.5     28.00    28.2      6.8    5.0      179.2
 improvement, gen 0 to 299 (criterion S1: ×3 for every species):
-  bird    ×3.79  met
-  rabbit  ×3.53  met
-  mouse   ×3.45  met
+  bird    ×3.90  met
+  rabbit  ×3.40  met
+  mouse   ×3.57  met
 criterion S1: met for every species
 ```
 
-Generation 0's round ends after 47 s, when almost every critter is dead. In generation 299 a bird eats 44 apples instead of 4. By 180 s twelve foxes are on the farm, and about 11 of the 120 critters are still alive when the round reaches its cap.
+Generation 0's round ends after 50 s, when almost every critter is dead. In generation 299 a bird eats 51 apples instead of 5. By 180 s twelve foxes have come in through the gate, and about 10 of the 120 critters are still alive when the round reaches its cap.
 
-To train it again, run the commands below and copy the files into `reference/`. Training takes about 13 minutes on an Apple M5 Max (2.55 s per round), and the evaluation about 40 s. The same commands rebuild the same run, byte for byte, including its `generations/` folder if you want to watch other generations.
+To train it again, run the commands below and copy the files into `reference/`. Training takes about 11 minutes on an Apple M5 Max (2.25 s per round), and the evaluation about 40 s. The same commands rebuild the same run, byte for byte, including its `generations/` folder if you want to watch other generations.
 
 ```sh
 uv run farm train --generations 300 --name reference
@@ -266,5 +266,5 @@ Code layout:
 | `src/farm/replay.py` | What a window or snapshot plays: a generation, a level, the best mix, random brains or the empty farm, with its elites and rank order |
 | `src/farm/app.py` | The watch window with its playback keys, and headless snapshots |
 | `src/farm/cli.py` | The `farm` command |
-| `assets/` | Tiles and sprites |
+| `assets/` | The farm's art (grass, dirt, fence, gate) and the sprites |
 | `openspec/` | One OpenSpec change per slice |

@@ -3,7 +3,7 @@ import shutil
 import numpy as np
 import pytest
 
-from farm.config import AppleConfig, CritterConfig, FarmConfig
+from farm.config import AppleConfig, CritterConfig, FarmConfig, FoxConfig
 from farm.sim.critters import DeathCause, random_population
 from farm.sim.world import World
 
@@ -15,7 +15,9 @@ def renderer(pygame_display):
     from farm.sim.layout import FarmLayout
 
     config = FarmConfig()
-    return FrameRenderer(config, FarmLayout.from_config(config.world), load_assets(config))
+    return FrameRenderer(
+        config, FarmLayout.from_config(config.world, config.foxes.entry), load_assets(config)
+    )
 
 
 def pixels(surface) -> np.ndarray:
@@ -27,7 +29,7 @@ def pixels(surface) -> np.ndarray:
 # --- 4.1 assets ---
 
 
-@pytest.mark.parametrize("missing", ["apple.png", "mouse.png", "fox.png"])
+@pytest.mark.parametrize("missing", ["apple.png", "mouse.png", "fox.png", "gate.png"])
 def test_missing_asset_is_named(pygame_display, tmp_path, missing):
     from farm.render.assets import MissingAssetError, assets_dir, load_assets, required_files
 
@@ -40,12 +42,10 @@ def test_missing_asset_is_named(pygame_display, tmp_path, missing):
         load_assets(config, directory=tmp_path)
 
 
-def test_tiles_and_apple_are_scaled(pygame_display):
+def test_apple_is_scaled(pygame_display):
     from farm.render.assets import load_assets
 
     assets = load_assets(FarmConfig())
-    assert assets.grass.get_size() == (50, 50)
-    assert assets.fence.get_size() == (50, 50)
     assert max(assets.apple.get_size()) == 22
 
 
@@ -58,8 +58,8 @@ def test_background_is_full_size_and_independent_of_the_round_seed(pygame_displa
 
     a, b = World(FarmConfig(), seed=1), World(FarmConfig(), seed=2)
     assets = load_assets(FarmConfig())
-    background_a = render_background(a.layout, assets, a.config.render)
-    background_b = render_background(b.layout, assets, b.config.render)
+    background_a = render_background(a.layout, assets, a.config.render, "gate")
+    background_b = render_background(b.layout, assets, b.config.render, "gate")
 
     assert background_a.get_size() == (2150, 1200)
     assert np.array_equal(pixels(background_a), pixels(background_b))
@@ -100,15 +100,15 @@ def test_one_apple_sprite_per_apple(renderer, pygame_display):
 def test_same_farm_for_every_seed(renderer):
     import pygame
 
-    from farm.render.frame import draw_apples
+    from farm.render.frame import draw_apples, draw_shadows
 
     frames, apple_rects = [], []
     for seed in (1, 2):
         world = World(FarmConfig(), seed=seed)
         frames.append(pixels(renderer.render(world)))
-        apple_rects += draw_apples(
-            pygame.Surface((1, 1)), world.apple_positions(), renderer.assets.apple
-        )
+        apples = world.apple_positions()
+        apple_rects += draw_apples(pygame.Surface((1, 1)), apples, renderer.assets.apple)
+        apple_rects += draw_shadows(pygame.Surface((1, 1)), apples, renderer.shadows["apple"])
 
     differ = np.any(frames[0] != frames[1], axis=2)
     assert differ.any(), "different seeds should place apples differently"
@@ -135,10 +135,13 @@ def test_critter_sprite_size(renderer):
 EAST = 0.0
 
 
-def critter_world(per_species: int = 40, seed: int = 0) -> World:
+def critter_world(per_species: int = 40, seed: int = 0, entry: str = "corners") -> World:
+    """A world without apples. Its foxes come in through the corners by default, so they are
+    on the field from tick 0, for tests that move them by hand."""
     config = FarmConfig(
         critters=CritterConfig(per_species=per_species),
         apples=AppleConfig(initial_count=0, spawn_interval_ticks=10**6, max_count=5),
+        foxes=FoxConfig(entry=entry),
     )
     return World(config, seed=seed, genomes=random_population(config, seed))
 
@@ -290,7 +293,31 @@ def center_pixel(sprite) -> tuple[int, int, int]:
     return tuple(sprite.get_at((-rect.left, -rect.top)))[:3]
 
 
-def test_foxes_at_the_start(renderer, pygame_display):
+def test_foxes_at_the_start(renderer):
+    world = critter_world(entry="gate")
+    assert world.foxes.count == 0
+    frame = pixels(renderer.render(world))
+    closed = renderer.background.copy()
+    renderer.leaves.draw(closed, renderer.gate, 0.0)
+    gate = renderer.gate
+    region = (slice(gate.left, gate.right), slice(gate.top, gate.bottom))
+    assert np.array_equal(frame[region], pixels(closed)[region])  # nobody in the gate
+
+
+def test_the_first_fox_in_the_gate(renderer, pygame_display):
+    from farm.render.frame import draw_foxes
+
+    world = critter_world(entry="gate")
+    while world.tick < 90:
+        world.step()
+    canvas = pygame_display.Surface((2150, 1200))
+    rects = draw_foxes(canvas, world.foxes.pos, renderer.assets.fox)
+    assert [rect.center for rect in rects] == [(1075, 1175)]
+    frame = pixels(renderer.render(world))
+    assert np.abs(frame[1075, 1175].astype(int) - center_pixel(renderer.assets.fox)).max() <= 4
+
+
+def test_foxes_at_the_start_of_an_older_run(renderer, pygame_display):
     from farm.render.frame import draw_foxes
 
     world = critter_world()
@@ -389,7 +416,7 @@ def test_why_frames_have_no_alpha_channel(renderer, pygame_display):
     no_alpha = opaque_surface((50, 50))
     for surface in (display_format, no_alpha):
         surface.fill((255, 255, 255))
-        surface.blit(renderer.assets.grass, (0, 0))
+        surface.blit(renderer.assets.apple, (0, 0))  # transparent around the apple
 
     assert window_alpha_after_copying(pygame, display_format) == 0
     assert window_alpha_after_copying(pygame, no_alpha) == 255
@@ -498,12 +525,10 @@ def test_stars_on_top(renderer):
 def sensor_scene(apples: bool = True) -> World:
     """The highlighted bird at (1000, 700), a rabbit at (1000, 750), the mouse far away, an
     apple at (1100, 700) and the only two foxes at (1000, 500) and (1600, 700)."""
-    from farm.config import FoxConfig
-
     config = FarmConfig(
         critters=CritterConfig(per_species=1),
         apples=AppleConfig(initial_count=0, spawn_interval_ticks=10**6, max_count=5),
-        foxes=FoxConfig(count=2),
+        foxes=FoxConfig(count=2, entry="corners"),
     )
     world = World(config, seed=0, genomes=random_population(config, 0))
     world.critters.pos[:] = [(1000, 700), (1000, 750), (300, 300)]

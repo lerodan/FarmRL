@@ -117,8 +117,11 @@ def test_default_foxes():
     assert foxes.grace_s == 3.0
     assert foxes.rest_s == 1.0
     assert foxes.new_fox_every_s == 20.0
+    assert foxes.entry == "gate"
+    assert foxes.entry_gap_s == 1.0
     assert config.fox_grace_ticks == 90
     assert config.fox_rest_ticks == 30
+    assert config.entry_gap_ticks == 30
 
 
 def test_default_round():
@@ -339,6 +342,49 @@ def test_a_run_saved_before_new_foxes_gets_none():
     assert FarmConfig.from_dict(data).foxes.new_fox_every_s is None
     del data["foxes"]
     assert FarmConfig.from_dict(data).foxes.new_fox_every_s == 20.0
+
+
+# --- S7a: foxes come in through the gate ---
+
+
+def test_unknown_entry():
+    with pytest.raises(ConfigError, match=r"foxes\.entry: must be gate or corners, got 'roof'"):
+        FoxConfig(entry="roof")
+
+
+def test_no_gap_between_foxes():
+    with pytest.raises(ConfigError, match=r"foxes\.entry_gap_s"):
+        FoxConfig(entry_gap_s=0.0)
+    assert FarmConfig(foxes=FoxConfig(entry_gap_s=0.001)).entry_gap_ticks == 1
+
+
+def test_a_run_saved_before_the_gate_comes_in_through_the_corners():
+    data = json.loads(json.dumps(FarmConfig().to_dict()))
+    del data["foxes"]["entry"]
+    del data["foxes"]["entry_gap_s"]
+    loaded = FarmConfig.from_dict(data)
+    assert loaded.foxes.entry == "corners"
+    assert loaded.foxes == FoxConfig(entry="corners")
+
+
+def test_a_run_saved_with_the_decoration_density():
+    data = json.loads(json.dumps(FarmConfig().to_dict()))
+    assert "decoration_density" not in data["render"]
+    data["render"]["decoration_density"] = 0.15
+    assert FarmConfig.from_dict(data) == FarmConfig()
+
+
+def test_another_unknown_render_parameter():
+    data = FarmConfig().to_dict()
+    data["render"]["decoration_size"] = 3
+    with pytest.raises(ConfigError, match=r"render\.decoration_size: unknown parameter"):
+        FarmConfig.from_dict(data)
+
+
+def test_corners_round_trip():
+    config = FarmConfig(foxes=FoxConfig(entry="corners", entry_gap_s=2.0))
+    assert json_round_trip(config) == config
+    assert with_overrides(FarmConfig(), {"foxes.entry": "corners"}).foxes.entry == "corners"
 
 
 def test_overriding_an_optional_parameter():

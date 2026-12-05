@@ -1,13 +1,18 @@
 """Foxes: the scripted predators of the farm.
 
-Foxes wait in the corner openings during a grace period, walk in through the gap, then
-chase the nearest living critter of any species. A fox that touches a critter catches it
-and rests before it moves or catches again. Foxes push each other apart so that they do
-not merge into one pack. They have no brain and use no randomness.
+By default foxes come in through the gate in the middle of the bottom fence (slice S7a). No fox
+is on the field during the grace period; at its last tick the first fox arrives in the gate,
+and the others follow one at a time, `foxes.entry_gap_s` apart. Each walks in, then chases the
+nearest living critter of any species. A fox that touches a critter catches it and rests
+before it moves or catches again. Foxes push each other apart so that they do not merge into
+one pack. They have no brain and use no randomness.
 
-New foxes keep coming: one every `foxes.new_fox_every_s` seconds after the grace period, each
-at the next corner opening in turn, walking in like the first ones. So the farm gets more
-dangerous as the round goes on, and few critters live to the tick cap.
+New foxes keep coming: one every `foxes.new_fox_every_s` seconds after the grace period,
+through the gate, walking in like the first ones. So the farm gets more dangerous as the round
+goes on, and few critters live to the tick cap.
+
+Runs trained before the gate use `foxes.entry = "corners"`: every first fox waits in a corner
+opening from tick 0, and new foxes take the corners in turn.
 
 State is one row per fox in parallel numpy arrays, in fox order. As for critters, each rule
 is a function over whole arrays, with no per-fox Python loop.
@@ -20,11 +25,36 @@ from farm.sim.critters import nearest_pairs, push_apart
 from farm.sim.layout import FarmLayout
 
 
+def arrival_ticks(config: FarmConfig, start: int, stop: int) -> list[int]:
+    """The ticks in [start, stop), in order, at whose end a fox arrives in an opening.
+
+    A tick is listed once per fox, so twice when two foxes arrive at it (only with unusual
+    parameters). Through the gate, the first foxes arrive one at a time from the last tick of
+    the grace period, `entry_gap_ticks` apart; with the corners, they stand in their openings
+    from tick 0 and are not listed. New foxes arrive every `new_fox_ticks` ticks after the grace
+    period. A world configured with no foxes has no arrivals.
+    """
+    fox = config.foxes
+    if fox.count == 0 or stop <= start:
+        return []
+    grace = config.fox_grace_ticks
+    ticks = []
+    if fox.entry == "gate":
+        gap = config.entry_gap_ticks
+        ticks += [t for t in (grace + i * gap for i in range(fox.count)) if start <= t < stop]
+    every = config.new_fox_ticks
+    if every is not None:
+        k = max(1, -(-(start - grace) // every))  # the first k >= 1 with grace + k * every >= start
+        ticks += range(grace + k * every, stop, every)
+    return sorted(ticks)
+
+
 class Foxes:
-    """Every fox of one world, as parallel arrays."""
+    """Every fox of one world, as parallel arrays, one row per fox on the field."""
 
     def __init__(self, config: FarmConfig, layout: FarmLayout) -> None:
         fox = config.foxes
+        self.config = config
         self.radius = fox.radius
         self.speed = fox.speed
         self.grace_ticks = config.fox_grace_ticks
@@ -38,22 +68,23 @@ class Foxes:
         self.high = np.array([inside.right - r, inside.bottom - r])
 
         self.openings = np.array(layout.openings, dtype=np.float64)
-        self.new_fox_ticks = config.new_fox_ticks
-        """Ticks between new foxes after the grace period; None when no new foxes come."""
-        self.pos = self.openings[np.arange(fox.count) % len(self.openings)].reshape(-1, 2)
-        """Fox centers, shape (k, 2). Fox i starts at opening i % 4, new foxes included."""
-        self.entry = np.clip(self.pos, self.low, self.high)
-        """Where each fox comes inside: the corner of the fox area next to its opening."""
-        self.inside = np.zeros(fox.count, dtype=bool)
+        self.pos = np.empty((0, 2))
+        """Centers of the foxes on the field, shape (k, 2), in arrival order. Fox i arrives at
+        opening i % (number of openings): always the gate when there is one."""
+        self.entry = np.empty((0, 2))
+        """Where each fox comes inside: the point of the fox area nearest to its opening."""
+        self.inside = np.zeros(0, dtype=bool)
         """Whether each fox has reached its entry point. Only foxes inside chase or push."""
-        self.rest = np.zeros(fox.count, dtype=np.int32)
+        self.rest = np.zeros(0, dtype=np.int32)
         """Ticks of rest left after a catch; 0 when the fox is active."""
         self.max_turn = fox.max_turn
         """Largest heading change of a chasing fox per tick; None turns at once."""
-        offset = self.entry - self.pos
-        self.heading = np.arctan2(offset[:, 1], offset[:, 0])
+        self.heading = np.zeros(0)
         """Direction each fox faces, in radians: at first along its walk in. Used only with
         a turn limit."""
+        if fox.entry == "corners":
+            for _ in range(fox.count):
+                self.arrive()
 
     @property
     def count(self) -> int:
@@ -65,14 +96,21 @@ class Foxes:
         """Run the fox part of the tick that ends at `tick`. Returns the critter rows caught.
 
         In order: active foxes walk in or chase, foxes inside push each other apart, then
-        active foxes catch. During the grace period nothing happens. A fox that catches rests
-        for `rest_ticks` ticks: it neither moves by itself nor catches until then. Last, on
-        every `new_fox_ticks`-th tick after the grace period, a new fox arrives (`arrive`).
-        A world created with no foxes gets none.
+        active foxes catch. During the grace period none of this happens. A fox that catches
+        rests for `rest_ticks` ticks: it neither moves by itself nor catches until then. Last,
+        the foxes that `arrival_ticks` lists for this tick arrive (`arrive`), also during the
+        grace period.
         """
-        if tick <= self.grace_ticks or self.count == 0:
-            return np.empty(0, dtype=np.intp)
+        caught = np.empty(0, dtype=np.intp)
+        if tick > self.grace_ticks and self.count > 0:
+            caught = self._move_and_catch(critter_pos, critter_alive, critter_radius)
+        for _ in arrival_ticks(self.config, tick, tick + 1):
+            self.arrive()
+        return caught
 
+    def _move_and_catch(
+        self, critter_pos: np.ndarray, critter_alive: np.ndarray, critter_radius: float
+    ) -> np.ndarray:
         active = self.rest == 0
         walking = active & ~self.inside
         chasing = active & self.inside
@@ -102,15 +140,13 @@ class Foxes:
         )
         self.rest[~active] -= 1
         self.rest[hunters[foxes]] = self.rest_ticks
-        if self.new_fox_ticks is not None and (tick - self.grace_ticks) % self.new_fox_ticks == 0:
-            self.arrive()
         return caught
 
     def arrive(self) -> None:
-        """Add a fox at the next corner opening in turn: fox i at opening i % 4.
+        """Add a fox at the next opening in turn: fox i at opening i % (number of openings).
 
-        It stands in its opening at the end of this tick and walks in from the next one,
-        as the first foxes do after the grace period.
+        It stands in its opening at the end of this tick and walks in from the next tick after
+        the grace period, facing along its walk in.
         """
         start = self.openings[self.count % len(self.openings)]
         entry = np.clip(start, self.low, self.high)

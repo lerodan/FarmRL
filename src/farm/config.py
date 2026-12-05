@@ -175,25 +175,44 @@ class BrainConfig:
         _require(self.init_std > 0, "brain.init_std", f"must be positive, got {self.init_std}")
 
 
+FOX_ENTRIES = ("gate", "corners")
+"""Where foxes come in: through the gate in the middle of the bottom fence, one at a time, or
+from the four corner openings, all at once (how runs saved before slice S7a were trained)."""
+
+
 @dataclass(frozen=True)
 class FoxConfig:
-    """The foxes: scripted predators that wait in the corner openings, then chase critters."""
+    """The foxes: scripted predators that come in through the gate, then chase critters."""
 
     count: int = 4
     radius: float = 20.0
     speed: float = 4.5
     """Distance covered in one tick."""
     grace_s: float = 3.0
-    """Seconds the foxes wait in the openings at the start of a round."""
+    """Seconds at the start of a round in which foxes neither move nor catch."""
     rest_s: float = 1.0
     """Seconds a fox stands still after a catch."""
     max_turn: float | None = None
     """Largest heading change of a chasing fox in one tick, in radians; None turns at once."""
     new_fox_every_s: float | None = 20.0
     """Seconds between new foxes, counted from the end of the grace period; None adds none."""
+    entry: str = "gate"
+    """Where foxes come in: one of `FOX_ENTRIES`."""
+    entry_gap_s: float = 1.0
+    """Seconds between the first foxes coming in through the gate. Unused with `corners`."""
 
     def __post_init__(self) -> None:
         _require(self.count >= 0, "foxes.count", f"must not be negative, got {self.count}")
+        _require(
+            self.entry in FOX_ENTRIES,
+            "foxes.entry",
+            f"must be {' or '.join(FOX_ENTRIES)}, got {self.entry!r}",
+        )
+        _require(
+            self.entry_gap_s > 0,
+            "foxes.entry_gap_s",
+            f"must be positive, got {self.entry_gap_s}",
+        )
         _require(
             self.max_turn is None or self.max_turn > 0,
             "foxes.max_turn",
@@ -285,15 +304,10 @@ class RenderConfig:
     """Visual-only settings. Nothing here affects the simulation."""
 
     decoration_seed: int = 7
-    decoration_density: float = 0.15
+    """Seeds the lawn and the dirt courtyard, so every run draws the same farm."""
     hud_font_size: int = 22
 
     def __post_init__(self) -> None:
-        _require(
-            0.0 <= self.decoration_density <= 1.0,
-            "render.decoration_density",
-            f"must be between 0 and 1, got {self.decoration_density}",
-        )
         _require(
             self.hud_font_size > 0,
             "render.hud_font_size",
@@ -346,9 +360,11 @@ class FarmConfig:
         """The configuration described by `to_dict()` output, checked like a new one.
 
         A missing section or parameter takes its default. An unknown one is an error, so a
-        typo in a hand-edited file is never silently ignored. One exception keeps older runs
+        typo in a hand-edited file is never silently ignored. Two exceptions keep older runs
         as they were trained: a `foxes` section without `new_fox_every_s` was saved before
-        new foxes existed, so it gets none.
+        new foxes existed, so it gets none, and one without `entry` was saved before the gate,
+        so its foxes come in through the corners. And `render.decoration_density`, removed in
+        slice S7a with the decoration layer it sized, is ignored.
         """
         _check_keys(data, _SECTIONS, prefix="")
         sections = {}
@@ -356,9 +372,12 @@ class FarmConfig:
             if name not in data:
                 continue
             values = dict(data[name])
+            if section is RenderConfig:
+                values.pop(REMOVED_RENDER_PARAMETER, None)
             _check_keys(values, {f.name for f in fields(section)}, prefix=f"{name}.")
             if section is FoxConfig:
                 values.setdefault("new_fox_every_s", None)
+                values.setdefault("entry", "corners")
             if section is CritterConfig and "species" in values:
                 names = {f.name for f in fields(SpeciesConfig)}
                 for species in values["species"]:
@@ -401,11 +420,19 @@ class FarmConfig:
         return max(1, round(every * self.world.ticks_per_second))
 
     @property
+    def entry_gap_ticks(self) -> int:
+        """Ticks between the first foxes coming in through the gate, at least 1."""
+        return max(1, round(self.foxes.entry_gap_s * self.world.ticks_per_second))
+
+    @property
     def courtyard_size(self) -> tuple[int, int]:
         """Width and height of the courtyard, in world units."""
         size = self.world.tile_size
         return self.world.courtyard_cols * size, self.world.courtyard_rows * size
 
+
+REMOVED_RENDER_PARAMETER = "decoration_density"
+"""Saved by runs before slice S7a; ignored when they load."""
 
 _SECTIONS = {f.name: f.type for f in fields(FarmConfig)}
 """Section name -> its configuration class, in the order of `FarmConfig`."""

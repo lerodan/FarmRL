@@ -1,9 +1,11 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from farm.config import CritterConfig, FarmConfig, FoxConfig, RoundConfig
 from farm.sim.critters import DeathCause, random_population
-from farm.sim.foxes import Foxes, catch, chase, chase_turning, move_toward
+from farm.sim.foxes import Foxes, arrival_ticks, catch, chase, chase_turning, move_toward
 from farm.sim.layout import FarmLayout
 from farm.sim.world import World
 from tests.test_critters import (
@@ -17,15 +19,24 @@ from tests.test_critters import (
 
 OPENINGS = [[25, 25], [2125, 25], [25, 1175], [2125, 1175]]
 ENTRIES = [[70, 70], [2080, 70], [70, 1130], [2080, 1130]]
+"""The corner openings and their entry points, with `foxes.entry = "corners"`."""
+GATE, GATE_ENTRY = [1075, 1175], [1075, 1130]
+"""The gate's center and its entry point, by default."""
 LOW, HIGH = np.array([70.0, 70.0]), np.array([2080.0, 1130.0])
 """Where a fox's center may be once inside, by default."""
 REACH = 34.0
 AFTER_GRACE = 91
 
 
-def foxes_for(config: FarmConfig | None = None) -> Foxes:
-    config = config or FarmConfig()
-    return Foxes(config, FarmLayout.from_config(config.world))
+def with_entry(config: FarmConfig, entry: str) -> FarmConfig:
+    return replace(config, foxes=replace(config.foxes, entry=entry))
+
+
+def foxes_for(config: FarmConfig | None = None, entry: str = "corners") -> Foxes:
+    """Foxes on their own. Most tests place foxes by hand, so by default they come in through
+    the corners, where every fox is in the arrays from the start."""
+    config = with_entry(config or FarmConfig(), entry)
+    return Foxes(config, FarmLayout.from_config(config.world, entry))
 
 
 def points(*xy) -> np.ndarray:
@@ -36,7 +47,7 @@ def points(*xy) -> np.ndarray:
 
 
 def test_foxes_at_the_openings():
-    config = FarmConfig()
+    config = FarmConfig(foxes=FoxConfig(entry="corners"))
     world = World(config, seed=0, genomes=random_population(config, 0))
     assert world.foxes.count == 4
     assert world.foxes.pos.tolist() == OPENINGS
@@ -173,37 +184,90 @@ def test_hunting_keeps_the_arrays_aligned(count):
 # --- 3.4 foxes in the tick ---
 
 
-def default_world(seed: int = 0) -> World:
-    config = FarmConfig()
+def default_world(seed: int = 0, entry: str = "gate", **foxes) -> World:
+    config = FarmConfig(foxes=FoxConfig(entry=entry, **foxes))
     return World(config, seed=seed, genomes=random_population(config, seed))
 
 
-def test_grace_period():
-    world = default_world()
-    for _ in range(90):
+def step_to(world: World, tick: int) -> World:
+    while world.tick < tick:
         world.step()
+    return world
+
+
+def test_grace_period():
+    world = step_to(default_world(entry="corners"), 90)
     assert world.foxes.pos.tolist() == OPENINGS
     assert not np.any(world.critters.death_cause == DeathCause.CAUGHT)
 
 
 def test_end_of_the_grace_period():
-    world = default_world()
-    for _ in range(91):
-        world.step()
+    world = step_to(default_world(entry="corners"), 91)
     openings, entries = np.array(OPENINGS, float), np.array(ENTRIES, float)
     inward = (entries - openings) / np.linalg.norm(entries - openings, axis=1)[:, None]
     assert world.foxes.pos == pytest.approx(openings + 4.5 * inward)
 
 
 def test_walking_in():
-    world = default_world()
-    for _ in range(104):
-        world.step()
+    world = step_to(default_world(entry="corners"), 104)
     assert not world.foxes.inside[0]
     world.step()
     assert world.tick == 105
     assert world.foxes.pos[0].tolist() == [70.0, 70.0]
     assert world.foxes.inside[0]
+
+
+# --- S7a: coming in through the gate ---
+
+
+def test_no_fox_during_the_grace_period():
+    world = step_to(default_world(), 89)
+    assert world.foxes.count == 0
+    assert not np.any(world.critters.death_cause == DeathCause.CAUGHT)
+
+
+def test_the_first_fox():
+    world = step_to(default_world(), 90)
+    assert world.foxes.pos.tolist() == [GATE]
+    assert world.foxes.entry.tolist() == [GATE_ENTRY]
+    assert not world.foxes.inside[0]
+
+
+def test_one_at_a_time():
+    world = step_to(default_world(), 179)
+    assert world.foxes.count == 3
+    world.step()
+    assert world.foxes.count == 4
+    assert arrival_ticks(world.config, 0, 181) == [90, 120, 150, 180]
+
+
+def test_walking_in_through_the_gate():
+    world = step_to(default_world(), 91)
+    assert world.foxes.pos[0].tolist() == [1075.0, 1175.0 - 4.5]
+    step_to(world, 99)
+    assert not world.foxes.inside[0]
+    world.step()
+    assert world.foxes.pos[0].tolist() == GATE_ENTRY  # 45 units in 10 ticks
+    assert world.foxes.inside[0]
+
+
+def test_heading_through_the_gate():
+    world = step_to(default_world(max_turn=0.05), 90)
+    assert world.foxes.heading == pytest.approx([-np.pi / 2])  # straight up
+
+
+def test_arrival_ticks():
+    config = FarmConfig()
+    assert arrival_ticks(config, 0, 90) == []
+    assert arrival_ticks(config, 90, 91) == [90]
+    assert arrival_ticks(config, 100, 1300) == [120, 150, 180, 690, 1290]
+    assert arrival_ticks(with_entry(config, "corners"), 0, 1300) == [690, 1290]
+    assert arrival_ticks(replace(config, foxes=FoxConfig(count=0)), 0, 3000) == []
+    no_new = replace(config, foxes=FoxConfig(new_fox_every_s=None))
+    assert arrival_ticks(no_new, 0, 3000) == [90, 120, 150, 180]
+    # The first foxes and a new fox at the same tick: both arrive.
+    crowded = replace(config, foxes=FoxConfig(count=3, entry_gap_s=10.0))
+    assert arrival_ticks(crowded, 0, 700) == [90, 390, 690, 690]
 
 
 STILL = (1600, 300, EAST), (1600, 900, EAST)
@@ -216,7 +280,7 @@ def hunting_world(critters, foxes) -> World:
     config = FarmConfig(
         critters=CritterConfig(per_species=1),
         apples=NO_APPLES,
-        foxes=FoxConfig(count=len(foxes), grace_s=0.0),
+        foxes=FoxConfig(count=len(foxes), grace_s=0.0, entry="corners"),
         round=RoundConfig(end_alive=0),
     )
     world = placed_world(config, constant_genomes(config, throttle=-SATURATED), critters)
@@ -399,7 +463,7 @@ def test_foxes_in_a_world_with_a_turn_limit():
         along = 4.5 * np.stack([np.cos(foxes.heading[free]), np.sin(foxes.heading[free])], 1)
         assert step == pytest.approx(along)
         checked += int(free.sum())
-    assert checked > 100
+    assert checked > 50  # 74: foxes that came in through the gate are often close together
 
 
 # --- new foxes ---
@@ -441,6 +505,26 @@ def test_a_new_fox_walks_in_from_the_next_tick():
     hunt_until(foxes, NEW_FOX + 1)
     step = 4.5 / np.sqrt(2)
     assert foxes.pos[4] == pytest.approx([25 + step, 25 + step])
+
+
+def test_the_first_new_fox_through_the_gate():
+    foxes = foxes_for(entry="gate")
+    hunt_until(foxes, NEW_FOX - 1, start=1)
+    assert foxes.count == 4
+    hunt_until(foxes, NEW_FOX, start=NEW_FOX)
+    assert foxes.count == 5
+    assert foxes.pos[4].tolist() == GATE
+    assert not foxes.inside[4] and foxes.rest[4] == 0
+    hunt_until(foxes, NEW_FOX + 1, start=NEW_FOX + 1)
+    assert foxes.pos[4].tolist() == [1075.0, 1175.0 - 4.5]
+
+
+def test_every_new_fox_through_the_gate():
+    foxes = foxes_for(entry="gate")
+    hunt_until(foxes, 90 + 5 * 600, start=1)
+    assert foxes.count == 9
+    assert foxes.entry.tolist() == [GATE_ENTRY] * 9
+    assert arrival_ticks(foxes.config, 181, 3091) == [690, 1290, 1890, 2490, 3090]
 
 
 def test_no_new_foxes():

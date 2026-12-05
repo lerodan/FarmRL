@@ -67,7 +67,7 @@ class World:
         """
         self.config = config
         self.seed = seed
-        self.layout = FarmLayout.from_config(config.world)
+        self.layout = FarmLayout.from_config(config.world, config.foxes.entry)
         self.diagonal = math.hypot(config.world.width, config.world.height)
         self.tick = 0
 
