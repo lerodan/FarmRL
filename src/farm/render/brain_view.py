@@ -5,8 +5,9 @@ panel, the corner overlay of a frame and, in S8, the videos. From the top: a hea
 critter's species, its rank and a star for an elite, then three columns, left to right:
 
     inputs   16 nodes, grouped by sensor: apple, fox 1, fox 2, fence and neighbor (sin, cos
-             and proximity each), then energy; each group labeled next to a mark in the
-             color of its sensor line in the field (energy: a small energy gauge)
+             and proximity each, labeled by what they mean: left-right, behind-ahead and
+             far-near), then energy; each group labeled next to a mark in the color of its
+             sensor line in the field (energy: a small energy gauge)
     hidden   one node per hidden neuron
     outputs  turn, with its value and direction, and throttle, as a fraction of top speed
 
@@ -56,7 +57,9 @@ GROUPS = (
     ("energy", None, 1),
 )
 """Sensor groups in input order: label, target kind (its line color), inputs."""
-ROW_LABELS = ("sin", "cos", "prox")
+ROW_LABELS = ("left-right", "behind-ahead", "far-near")
+"""Each sensor's rows, sin, cos and proximity, named by what they mean, each from its
+lowest value to its highest."""
 GROUP_GAP = 0.6
 """Extra space between two sensor groups, in input rows."""
 
@@ -65,9 +68,9 @@ PADDING = 0.03
 HEADER_HEIGHT = (0.045, 22, 48)
 """Fraction of the height, then the smallest and largest header in pixels."""
 MARK_WIDTH = 0.04
-INPUT_X = 0.34
-HIDDEN_X = 0.55
-OUTPUT_X = 0.72
+INPUT_X = 0.41
+HIDDEN_X = 0.58
+OUTPUT_X = 0.75
 NODE_RADIUS = (0.3, 4, 15)
 """Fraction of the row spacing, then the smallest and largest radius in pixels."""
 ROW_FONT = (0.5, 14, 22)
@@ -135,6 +138,8 @@ class BrainLayout:
     mark: pygame.Rect
     """Size of a group's color mark, and its left edge; centered on the group's rows."""
     group_label_x: int
+    row_label_x: int
+    """Where the row labels of the inputs end, on their right."""
     output_label_x: int
 
     @property
@@ -191,6 +196,7 @@ def brain_layout(rect: pygame.Rect, hidden: int) -> BrainLayout:
         group_font=_sized(GROUP_FONT, spacing),
         mark=mark,
         group_label_x=mark.right + round(0.4 * mark_w),
+        row_label_x=x_in - radius - round(0.2 * spacing),
         output_label_x=x_out + radius + round(0.03 * w),
     )
 
@@ -335,7 +341,7 @@ class BrainPainter:
         return self._texts[key]
 
     def _draw_input_labels(self, view: pygame.Surface, layout: BrainLayout, energy: float):
-        """Each sensor group's label beside its color mark, and sin, cos, prox by the rows."""
+        """Each sensor group's label beside its color mark, and `ROW_LABELS` by the rows."""
         row = 0
         for label, kind, count in GROUPS:
             ys = [y for _, y in layout.inputs[row : row + count]]
@@ -349,10 +355,9 @@ class BrainPainter:
             text = self._text(label, layout.group_font, TEXT_COLOR)
             view.blit(text, text.get_rect(midleft=(layout.group_label_x, middle)))
             if count > 1:
-                for (x, y), name in zip(layout.inputs[row : row + count], ROW_LABELS, strict=True):
+                for (_, y), name in zip(layout.inputs[row : row + count], ROW_LABELS, strict=True):
                     text = self._text(name, layout.row_font, MUTED_TEXT_COLOR)
-                    gap = layout.radius + round(layout.spacing * 0.2)
-                    view.blit(text, text.get_rect(midright=(x - gap, y)))
+                    view.blit(text, text.get_rect(midright=(layout.row_label_x, y)))
             row += count
 
     def _draw_output_labels(

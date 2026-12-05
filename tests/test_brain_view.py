@@ -9,9 +9,11 @@ from farm import replay
 from farm.config import AppleConfig, BrainConfig, FarmConfig
 from farm.neuro.brain import Architecture, Weights, random_genomes, unflatten
 from farm.render.brain_view import (
+    GROUPS,
     NEGATIVE,
     NEUTRAL,
     POSITIVE,
+    ROW_LABELS,
     brain_layout,
     edge_style,
     node_color,
@@ -64,6 +66,22 @@ def test_narrower_lines_in_a_smaller_view():
 
 
 # --- labels and values ---
+
+
+@pytest.mark.parametrize("rect", [PANEL, OVERLAY])
+def test_labels_do_not_overlap(rect):
+    import pygame
+
+    pygame.font.init()
+    layout = brain_layout(pygame.Rect(rect), 16)
+    group_font = pygame.font.Font(None, layout.group_font)
+    row_font = pygame.font.Font(None, layout.row_font)
+    widest_group = max(group_font.size(label)[0] for label, _, _ in GROUPS)
+    widest_row = max(row_font.size(label)[0] for label in ROW_LABELS)
+    assert layout.group_label_x + widest_group < layout.row_label_x - widest_row
+    assert layout.row_label_x < layout.inputs[0][0] - layout.radius
+    widest_value = group_font.size("+1.00 right")[0]  # turn values are in the group font
+    assert layout.output_label_x + widest_value < pygame.Rect(rect).right
 
 
 def test_reading_the_outputs():

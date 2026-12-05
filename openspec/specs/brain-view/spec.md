@@ -40,7 +40,11 @@ Each line's color SHALL show the sign of its weight: one color for positive weig
 - **THEN** the first two are drawn alike, in the positive color at full thickness and opacity, and the third thin and faint, in the negative color
 
 ### Requirement: Labels and values
-The input nodes SHALL be labeled by sensor, in input order: apple, fox 1, fox 2, fence and neighbor, three rows each (sin, cos and proximity), then energy. Each sensor label SHALL be written in the view's text color, next to a mark in the color of that sensor's line in the field. The outputs SHALL be labeled turn and throttle. Turn SHALL show its value, from -1 to 1, and its direction. Throttle SHALL show the fraction of top speed, from 0 to 1.
+The input nodes SHALL be labeled by sensor, in input order: apple, fox 1, fox 2, fence and neighbor, three rows each, labeled left-right, behind-ahead and far-near (sin, cos and proximity), then energy. Each sensor label SHALL be written in the view's text color, next to a mark in the color of that sensor's line in the field. The outputs SHALL be labeled turn and throttle. Turn SHALL show its value, from -1 to 1, and its direction. Throttle SHALL show the fraction of top speed, from 0 to 1.
+
+#### Scenario: Naming a sensor's rows by what they mean
+- **WHEN** the view is drawn
+- **THEN** each sensor's rows read left-right, behind-ahead and far-near, not sin, cos and proximity
 
 #### Scenario: Reading the outputs
 - **WHEN** a critter's turn output is 0.5 and its throttle output is 0.5
