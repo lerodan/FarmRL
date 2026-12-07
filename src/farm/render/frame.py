@@ -187,6 +187,8 @@ class FrameRenderer:
         self.star = make_star(STAR_SIZE)
         self.show_gauges = True
         """Whether energy gauges are drawn above the critters."""
+        self.show_hud = True
+        """Whether the HUD is drawn: off in the cells of a grid video, too small to read."""
         self.brain = BrainPainter()
         self.brain_drawing: BrainDrawing | None = None
         """The brain view drawn by the last call of `render` or `render_panel`, or None."""
@@ -232,11 +234,12 @@ class FrameRenderer:
             paused=overlay.paused,
             speed=overlay.speed,
         )
-        draw_hud(self.frame, self.font, text)
+        if self.show_hud:
+            draw_hud(self.frame, self.font, text)
         self.brain_drawing = None
         if overlay.brain:
             rect = brain_overlay_rect(self.frame.get_size())
-            self.brain_drawing = self._draw_brain(self.frame, rect, world, overlay, OVERLAY_ALPHA)
+            self.brain_drawing = self.draw_brain(self.frame, rect, world, overlay, OVERLAY_ALPHA)
         return self.frame
 
     @staticmethod
@@ -255,7 +258,7 @@ class FrameRenderer:
         pygame.draw.line(panel, NEUTRAL, (0, 0), (0, panel.get_height()))
         self.brain_drawing, self.panel_note = None, None
         if overlay.brain:
-            self.brain_drawing = self._draw_brain(panel, panel.get_rect(), world, overlay, 255)
+            self.brain_drawing = self.draw_brain(panel, panel.get_rect(), world, overlay, 255)
             if self.brain_drawing is None:
                 self.panel_note = NO_HIGHLIGHT_NOTE
         else:
@@ -265,7 +268,7 @@ class FrameRenderer:
             panel.blit(note, note.get_rect(center=panel.get_rect().center))
         return panel
 
-    def _draw_brain(
+    def draw_brain(
         self,
         surface: pygame.Surface,
         rect: pygame.Rect,
@@ -273,7 +276,9 @@ class FrameRenderer:
         overlay: Overlay,
         opacity: int,
     ) -> BrainDrawing | None:
-        """The brain view of the highlighted critter, if one is highlighted and alive."""
+        """Draw the brain view of the highlighted critter into `rect` of `surface`, with a
+        background of `opacity`, if a critter is highlighted and alive; return what was drawn,
+        or None. Videos call it on their own canvas, after scaling the field."""
         c, row = world.critters, overlay.highlight
         if c is None or row is None or not c.alive[row]:
             return None

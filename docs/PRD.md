@@ -225,7 +225,7 @@ runs/<timestamp>_<name>/
 - `metrics.csv` columns: generation, species, best/mean/median fitness, mean apples eaten, deaths by fox, deaths by starvation, round length in ticks.
 - Every generation is saved in full (120 × 306 float32 ≈ 150 KB), so any generation can be replayed later.
 - **Skill levels**: five generations kept for watching, from clueless to evolved: `dumb` (generation 0), `medium`, `ok` and `good` (the first generations whose learning progress, the smoothed mean fitness averaged over the species, reaches 25%, 50% and 75% of the run's gain), and `best` (the last generation). Training writes them when it ends; `farm levels` rewrites them or picks them by hand. They let a run be watched after its `generations/` folder (about 45 MB for 300 generations) is deleted.
-- **Reference run**: the repository keeps one run of 300 generations, trained with the default configuration, in `reference/`: its `config.json`, `metrics.csv`, `best.npz`, `levels/`, and `eval.csv` from `farm eval` (about 1 MB; no `generations/`). The brain view, the videos, the charts and the presentation (S7 to S9) start from it. Tests check that it still matches the code: when a change alters the defaults or the simulation, the reference run is trained again.
+- **Reference run**: the repository keeps one run of 300 generations, trained with the default configuration, in `reference/`: its `config.json`, `metrics.csv`, `best.npz`, `levels/`, and `eval.csv` from `farm eval`, plus generations 10 and 50 in `generations/`, the milestones of the videos (§8.4) that no level holds (about 1.1 MB; not the other generations). The brain view, the videos, the charts and the presentation (S7 to S9) start from it. Tests check that it still matches the code: when a change alters the defaults or the simulation, the reference run is trained again.
 
 ## 8. Visualization
 
@@ -248,7 +248,7 @@ The animal sprites are 284 px source images. They are scaled down once at load t
 ### 8.2 Window and video
 
 - The world is always 2150 × 1200. The watch window scales the frame to fit the screen (a 1200 px tall window does not fit most laptop screens); `--scale` overrides the scale. On a screen wide enough, such as an ultrawide monitor, the watch window adds a side panel with the brain view; the HUD stays on top of the field.
-- Recorded videos are 1920 × 1080 (16:9, for slides): the field scaled to the full width (1920 × 1072, with thin bars above and below), and the brain view drawn as a semi-transparent overlay in a corner.
+- Recorded videos are 1920 × 1080 (16:9, for slides): the field scaled to the full width (1920 × 1072, with thin bars above and below), and the brain view drawn as a semi-transparent overlay in the bottom-right corner, at the video's own resolution (640 × 400) so its labels stay sharp.
 
 ### 8.3 What is drawn
 
@@ -262,12 +262,12 @@ The animal sprites are 284 px source images. They are scaled down once at load t
 
 - **Watch**: `farm watch --run <dir> --gen <n>` replays one round of that generation in real time, with its saved round seed (the exact round it was scored on) unless `--seed` is given. `--level <name>` replays one of the five skill levels (§7). `--best` plays the best mix: each species fields 8 critters from each level, the `best` level's elites among them, to show how the elites do against every level. `--until-all-dead` plays the same round further, with no tick cap, until every critter is dead. `--brain` starts with the brain view on (§8.3). Keys: space pauses, `+`/`-` change the speed, `r` restarts the round, `h` highlights the next species, `b` shows or hides the brain view, `g` shows or hides the energy gauges.
 - **Evaluate**: `farm eval --run <dir> --gens 0,last --seeds 10` plays each listed generation alone on the farm, one round per evaluation seed, and prints per species and generation the mean lifetime, apples eaten and deaths by cause, then each species' improvement from the first listed generation to the last and whether criterion S1 (§11) is met. The evaluation seeds are fixed and the same for every run, and training never plays them. `--out` writes the rows as CSV.
-- **Record**: `farm record` renders a round off-screen and pipes frames to ffmpeg to produce an H.264 `.mp4`. It can render a list of milestone generations (default: 0, 10, 50, final) and an optional 2 × 2 grid video comparing them side by side.
-- **Charts**: `farm plot` turns `metrics.csv` into charts for the slides, per species: fitness (best/mean/median), deaths by cause, and apples eaten per generation.
+- **Record**: `farm record` renders a round off-screen and pipes frames to ffmpeg to produce an H.264 `.mp4`, one tick per frame at 30 fps, holding the last frame for 3 s. It takes the same rounds as `farm snapshot`. `--highlight SPECIES` picks the highlighted species, whose brain view is on unless `--no-brain` is given. `--milestones` renders one video per listed generation (default: 0, 10, 50, final), named `gen_NNNN.mp4`, into `presentation/assets/videos/`, and `--grid` adds a 2 × 2 grid video comparing four of them side by side: each cell labeled with its generation, without HUD, gauges, highlight or brain view, holding its last frame once its round has ended. Videos are git-ignored (`*.mp4`, about 115 MB for the reference run): recording the same round draws the same frames, so one command rebuilds them.
+- **Charts**: `farm plot --run DIR` turns a run's `metrics.csv` into three charts for the slides, each an SVG and a 1920 × 1080 PNG on a dark background, into `presentation/assets/charts/` (`--out-dir` to change it): fitness (best/mean/median seconds alive, one panel per species, under the round cap), deaths by cause (caught, starved or alive at the end, stacked, one panel per species), and apples eaten per critter (one line per species). Each generation's raw value is drawn faint under its 9-generation average, and the milestone generations of the videos (`--milestones`, default 0, 10, 50 and the last) are marked on every panel. Plotting the same run twice writes the same bytes, so the charts are committed.
 
 ## 9. Presentation
 
-- Format: reveal.js, stored in `presentation/` in this repo, with reveal.js vendored so it works offline. Videos and charts play inline.
+- Format: reveal.js, stored in `presentation/` in this repo, with reveal.js vendored so it works offline. Videos and charts play inline. The charts are committed; the videos are not, and `farm record --run reference --milestones --grid` writes them into `presentation/assets/videos/` before the deck is opened.
 - Language: English.
 - Audience: software engineers. Equations, numpy snippets and diagrams are welcome.
 - Outline:
@@ -304,7 +304,7 @@ The animal sprites are 284 px source images. They are scaled down once at load t
 - S2 (visible behavior): in the final-generation video, a viewer can see critters steer toward apples and turn away from approaching foxes.
 - S3 (speed): one round runs headless in 3 s or less on an Apple Silicon laptop, so 300 generations of one round take 15 minutes or less.
 - S4 (reproducibility): replaying a saved generation with its saved seeds reproduces the training results, tick for tick.
-- S5 (deliverables): the repo contains the trained `best.npz`, the milestone videos, the charts, and the reveal.js presentation.
+- S5 (deliverables): the repo contains the trained `best.npz`, the charts and the reveal.js presentation, and one command rebuilds the milestone videos, which are git-ignored.
 
 Measured on the reference run (`reference/`, §7), trained in S6 and again in S7a, when the foxes started to come in through the gate:
 
@@ -312,6 +312,7 @@ Measured on the reference run (`reference/`, §7), trained in S6 and again in S7
 - S2: met. The user watched the reference run's `best` and `dumb` levels and its best mix, and saw the trained critters flee the foxes, unlike those of generation 0. Checked again on the run trained in S7a: in the `best` level the critters eat and flee the foxes coming in through the gate.
 - S3: met. Training took 11.3 minutes for 300 generations on an Apple M5 Max, 2.25 s per round on average. One round of generation 299, which runs to the 180 s tick cap, takes 2.7 s.
 - S4: met. The `best` level, replayed with its saved round seed, reproduces its saved results (`tests/test_reference.py` checks it). Training again with the same command rebuilds the same run, byte for byte.
+- S5: in progress. `reference/` holds `best.npz`. S8 added the charts, committed in `presentation/assets/charts/`, and the milestone videos: `uv run farm record --run reference --milestones --grid` writes generations 0, 10, 50 and 299 and the 2 × 2 grid into `presentation/assets/videos/` in 3 to 4 minutes on an Apple M5 Max, about 115 MB. The presentation comes in S9.
 
 ## 12. Risks and mitigations
 

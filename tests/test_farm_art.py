@@ -429,3 +429,28 @@ def test_the_hud_pill(renderer):
     background = pixels(renderer.background)
     for x in (left + 8, right - 8):  # the pill's rounded ends, where there is no text
         assert frame[x, y].sum() < 0.7 * background[x, y].sum()
+
+
+def test_hiding_the_hud(renderer):
+    import pygame
+
+    from farm.render.frame import HUD_PADDING, HUD_TOP, hud_text
+
+    world = quiet_world()
+    with_hud = pixels(renderer.render(world)).copy()
+    renderer.show_hud = False
+    try:
+        without = pixels(renderer.render(world))
+    finally:
+        renderer.show_hud = True
+    c = world.critters
+    text = hud_text(
+        0, 0.0, 0, world.config.apples.max_count, c.alive_by_species(), c.deaths_by_cause()
+    )
+    width, height = renderer.font.render(text, True, (0, 0, 0)).get_size()
+    pill = pygame.Rect(0, 0, width + 2 * HUD_PADDING[0], height + 2 * HUD_PADDING[1])
+    pill.midtop = (1075, HUD_TOP)
+    inside = np.zeros(with_hud.shape[:2], dtype=bool)
+    inside[pill.left : pill.right, pill.top : pill.bottom] = True
+    assert np.array_equal(with_hud[~inside], without[~inside])
+    assert not np.array_equal(with_hud[inside], without[inside])

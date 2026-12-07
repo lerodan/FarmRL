@@ -7,6 +7,11 @@ from pathlib import Path
 from farm.config import ConfigError, FarmConfig, with_overrides
 from farm.runs import LEVELS
 
+DEFAULT_MILESTONES = "0,10,50,last"
+"""The milestone generations of the videos and the charts."""
+VIDEOS_DIR = Path("presentation/assets/videos")
+CHARTS_DIR = Path("presentation/assets/charts")
+
 WATCH_KEYS = (
     "keys: space pauses and resumes; + and - change the speed (x0.25 to x8); r restarts the "
     "round; h highlights the next species, then nobody; b shows or hides the highlighted "
@@ -49,6 +54,50 @@ def build_parser() -> argparse.ArgumentParser:
         help="ticks to run before the snapshot; with --random it stops early if the round ends",
     )
     snapshot.add_argument("--out", type=Path, required=True, help="PNG file to write")
+
+    record = commands.add_parser(
+        "record",
+        help="record a round to an .mp4 video for the slides, without opening a window "
+        "(needs ffmpeg)",
+    )
+    which = _add_mode(record)
+    which.add_argument(
+        "--milestones",
+        nargs="?",
+        const=DEFAULT_MILESTONES,
+        type=_generation_list,
+        metavar="A,B,...",
+        help="with --run: record one video per generation, each a number or 'last', into "
+        f"--out-dir as gen_NNNN.mp4 (without a list: {DEFAULT_MILESTONES})",
+    )
+    _add_seed(record)
+    _add_until_all_dead(record)
+    record.add_argument(
+        "--highlight",
+        metavar="SPECIES",
+        default=None,
+        help="the species whose critter is highlighted, with its brain view (default: the "
+        "first species)",
+    )
+    record.add_argument(
+        "--no-brain", action="store_true", help="leave out the highlighted critter's brain view"
+    )
+    record.add_argument("--out", type=Path, default=None, help="the .mp4 file of one video")
+    record.add_argument(
+        "--grid",
+        action="store_true",
+        help="with four --milestones: also record grid.mp4, the four rounds side by side",
+    )
+    record.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help=f"with --milestones: where the videos go (default: {VIDEOS_DIR})",
+    )
+    record.epilog = (
+        "1920 x 1080 H.264 at 30 fps, one tick per frame, the last frame held for 3 s; the "
+        "brain view is on by default"
+    )
 
     train = commands.add_parser(
         "train", help="evolve the critters headless and save every generation in a run directory"
@@ -114,6 +163,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     evaluate.add_argument("--out", type=Path, default=None, help="also write the rows as CSV")
 
+    plot = commands.add_parser(
+        "plot",
+        help="draw a run's charts for the slides: fitness, deaths and apples, as SVG and PNG",
+    )
+    plot.add_argument("--run", type=Path, required=True, help="run directory")
+    plot.add_argument(
+        "--out-dir",
+        type=Path,
+        default=CHARTS_DIR,
+        help=f"where the charts go (default: {CHARTS_DIR})",
+    )
+    plot.add_argument(
+        "--milestones",
+        type=_generation_list,
+        default=DEFAULT_MILESTONES,
+        metavar="A,B,...",
+        help="generations marked on every chart, comma-separated, each a number or 'last' "
+        f"(default: {DEFAULT_MILESTONES}, the generations of the videos)",
+    )
+
     for command_parser in commands.choices.values():
         command_parser.set_defaults(command_parser=command_parser)
     return parser
@@ -122,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command in ("watch", "snapshot"):
+    if args.command in ("watch", "snapshot", "record"):
         _check_run_options(parser, args)
     config = FarmConfig()
 
@@ -137,6 +206,10 @@ def main(argv: list[str] | None = None) -> int:
         return _levels(args)
     if args.command == "eval":
         return _eval(args)
+    if args.command == "record":
+        return _record(config, args)
+    if args.command == "plot":
+        return _plot(args)
 
     from farm.replay import ReplayError, until_all_dead
 
@@ -164,15 +237,40 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _check_run_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    picked = args.gen is not None or args.level is not None or args.best
+    milestones = getattr(args, "milestones", None) is not None
+    picked = args.gen is not None or args.level is not None or args.best or milestones
+    choices = ["--gen", "--level", "--best"]
+    if args.command == "record":
+        choices.append("--milestones")
+    listed = ", ".join(choices[:-1])
     if args.run is not None and not picked:
-        parser.error("--run needs one of the arguments --gen, --level or --best")
+        parser.error(f"--run needs one of the arguments {listed} or {choices[-1]}")
     if args.run is None and picked:
-        parser.error("--gen, --level and --best need --run")
+        parser.error(f"{listed} and {choices[-1]} need --run")
     if args.until_all_dead and args.empty:
         parser.error("--until-all-dead needs critters: use --random or --run")
-    if args.brain and args.empty:
+    if args.command == "record":
+        _check_record_options(args)
+    elif args.brain and args.empty:
         parser.error("--brain needs critters: use --random or --run")
+
+
+def _check_record_options(args: argparse.Namespace) -> None:
+    error = args.command_parser.error
+    if args.empty:
+        error("--empty never ends, so there is nothing to record: use --random or --run")
+    if args.milestones is not None:
+        if args.out is not None:
+            error("--out names one video: with --milestones, use --out-dir")
+        if args.grid and len(args.milestones) != 4:
+            error(f"--grid needs 4 milestones, got {len(args.milestones)}")
+    else:
+        if args.grid:
+            error("--grid needs --milestones")
+        if args.out_dir is not None:
+            error("--out-dir goes with --milestones: name one video with --out")
+        if args.out is None:
+            error("the following arguments are required: --out")
 
 
 def _replay(config: FarmConfig, args: argparse.Namespace):
@@ -189,6 +287,72 @@ def _replay(config: FarmConfig, args: argparse.Namespace):
     if args.level is not None:
         return replay.level(run, args.level, args.seed)
     return replay.best_mix(run, args.seed)
+
+
+def _record(config: FarmConfig, args: argparse.Namespace) -> int:
+    from farm.replay import ReplayError, until_all_dead
+
+    try:
+        from farm.record import RecordError, find_ffmpeg, record_video
+        from farm.render.assets import MissingAssetError
+
+        find_ffmpeg()
+        if args.milestones is not None:
+            return _record_milestones(args)
+        replay = _replay(config, args)
+        if args.until_all_dead:
+            replay = until_all_dead(replay)
+        species = _species_index(args, replay.config.critters.names)
+        record_video(replay, args.out, species, brain=not args.no_brain, report=_print_now)
+    except (RecordError, ReplayError, MissingAssetError) as error:
+        print(f"farm: error: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("farm: interrupted, no video written", file=sys.stderr)
+        return 130
+    return 0
+
+
+def _record_milestones(args: argparse.Namespace) -> int:
+    """One video per milestone generation. Every generation is checked before any video is
+    written."""
+    from farm import replay
+    from farm.evaluation import EvaluationError, resolve_generations
+    from farm.record import GRID_FILE, milestone_file, record_grid, record_video
+
+    run = replay.open_run(args.run)
+    try:
+        generations = resolve_generations(run, args.milestones)
+    except EvaluationError as error:
+        print(f"farm: error: {error}", file=sys.stderr)
+        return 1
+    species = _species_index(args, run.config.critters.names)
+    replays = [replay.generation(run, g, args.seed) for g in generations]
+    if args.until_all_dead:
+        replays = [replay.until_all_dead(r) for r in replays]
+    out_dir = args.out_dir or VIDEOS_DIR
+    for generation, rep in zip(generations, replays, strict=True):
+        _print_now(f"recording generation {generation}")
+        out = out_dir / milestone_file(generation)
+        record_video(rep, out, species, brain=not args.no_brain, report=_print_now)
+    if args.grid:
+        _print_now("recording the grid")
+        labels = [f"Generation {g}" for g in generations]
+        record_grid(replays, labels, out_dir / GRID_FILE, report=_print_now)
+    return 0
+
+
+def _species_index(args: argparse.Namespace, names: tuple[str, ...]) -> int:
+    """The index of `--highlight` in the replay's species, 0 without it; a usage error for
+    an unknown species."""
+    if args.highlight is None:
+        return 0
+    if args.highlight not in names:
+        args.command_parser.error(
+            f"argument --highlight: unknown species {args.highlight!r} "
+            f"(choose from {', '.join(names)})"
+        )
+    return names.index(args.highlight)
 
 
 def _train(config: FarmConfig, args: argparse.Namespace) -> int:
@@ -255,11 +419,27 @@ def _eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def _plot(args: argparse.Namespace) -> int:
+    from farm.charts import ChartError, write_charts
+    from farm.runs import NotARunError, load_run
+
+    try:
+        written = write_charts(load_run(args.run), args.out_dir, args.milestones)
+    except (NotARunError, ChartError) as error:
+        print(f"farm: error: {error}", file=sys.stderr)
+        return 1
+    for path in written:
+        print(f"wrote {path}")
+    return 0
+
+
 def _print_now(line: str) -> None:
     print(line, flush=True)
 
 
-def _add_mode(parser: argparse.ArgumentParser) -> None:
+def _add_mode(parser: argparse.ArgumentParser):
+    """Add `--empty`, `--random`, `--run` and what to play from the run; return the group of
+    `--gen`, `--level` and `--best`, so a command can add another choice to it."""
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--empty", action="store_true", help="the farm with apples only")
     mode.add_argument(
@@ -292,6 +472,7 @@ def _add_mode(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="with --run: the best mix, critters from every level with the best elites starred",
     )
+    return which
 
 
 def _add_until_all_dead(parser: argparse.ArgumentParser) -> None:

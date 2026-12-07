@@ -5,6 +5,7 @@ description = "Neuroevolution POC: critters on a farm learn to forage and flee f
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "matplotlib>=3.11.2",
     "numpy>=2.0",
     "pygame-ce>=2.5",
 ]

@@ -5,7 +5,7 @@ A neuroevolution proof of concept. Critters of three species live on a fenced fa
 - What the POC must do and why: [docs/PRD.md](docs/PRD.md)
 - Delivery order, slice by slice: [docs/SLICES.md](docs/SLICES.md)
 
-Current state: slice S7a. Critters of three species sense, think with neural networks, move, eat, starve and get caught by scripted foxes, which come in through a gate in the fence, four at first and one more every 20 seconds. A round ends on its own and scores each critter by how long it lived, and `farm train` evolves the networks over generations, one genetic algorithm per species. Any saved generation, or one of a run's five skill levels, can be replayed in a window on a cartoon farm, with stars over the elites, the highlighted critter's sensor lines and its brain view. `farm eval` measures how much longer evolved critters live, on rounds that training never plays. The farm's parameters are tuned so that every species learns: in the [reference run](#the-reference-run) kept in `reference/`, critters of generation 299 live 3.4 to 3.9 times longer than those of generation 0.
+Current state: slice S8. Critters of three species sense, think with neural networks, move, eat, starve and get caught by scripted foxes, which come in through a gate in the fence, four at first and one more every 20 seconds. A round ends on its own and scores each critter by how long it lived, and `farm train` evolves the networks over generations, one genetic algorithm per species. Any saved generation, or one of a run's five skill levels, can be replayed in a window on a cartoon farm, with stars over the elites, the highlighted critter's sensor lines and its brain view. `farm eval` measures how much longer evolved critters live, on rounds that training never plays. The farm's parameters are tuned so that every species learns: in the [reference run](#the-reference-run) kept in `reference/`, critters of generation 299 live 3.4 to 3.9 times longer than those of generation 0. For the slides, `farm record` writes any round as a 1920 × 1080 video, with the milestone generations side by side in a grid, and `farm plot` draws how each species learned.
 
 ## Setup
 
@@ -14,6 +14,8 @@ Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the depen
 ```sh
 uv sync
 ```
+
+Recording videos (`farm record`) also needs [ffmpeg](https://ffmpeg.org) on the PATH.
 
 ## Commands
 
@@ -197,9 +199,46 @@ criterion S1: not met for bird, rabbit, mouse
 
 `life` is the mean lifetime of the species' critters over every round, ± its spread across rounds; `apples` is apples eaten per critter; `caught`, `starved` and `alive` count critters per round by how their round ended; `round` is the round length. `--out` also writes the rows as CSV, with times in ticks.
 
+## Recording videos
+
+`farm record` plays a round without opening a window and writes it as an `.mp4` for the slides: H.264, 1920 × 1080, 30 frames per second, which any current browser plays. It takes the same rounds as `farm snapshot`: `--random`, or `--run` with `--gen`, `--level` or `--best`, and `--seed` and `--until-all-dead`. One tick is one frame, so the video plays in real time, from tick 0 to the end of the round, and the last frame stays on screen for 3 seconds. It needs [ffmpeg](https://ffmpeg.org) on the PATH (`brew install ffmpeg` on macOS).
+
+```sh
+uv run farm record --run reference --level best --out best.mp4
+uv run farm record --run reference --gen last --highlight rabbit --out rabbit.mp4
+uv run farm record --random --seed 3 --no-brain --out random.mp4
+uv run farm record --run reference --milestones --grid
+```
+
+- **The frame.** The field fills the width, 1920 × 1072 between black bars 4 pixels tall, and shows what the watch window shows at the start: the HUD, the stars, the energy gauges, and the highlighted critter with its sensor lines.
+- **Brain view.** It is on by default, over the bottom-right corner, drawn at the video's own resolution (640 × 400) so its labels stay sharp. `--highlight SPECIES` picks the species whose critter is highlighted (default: the first, bird), and `--no-brain` leaves the view out.
+- **Time and size.** A full 180 s round takes about 50 s to record on an Apple M5 Max and makes a file of about 35 MB. The reference run's four milestones and its grid take 3 to 4 minutes, about 115 MB in all.
+- **Milestones.** `--milestones` records one video per generation of a run, with each generation's saved round seed, into `--out-dir` (default `presentation/assets/videos/`), named `gen_0000.mp4`, `gen_0010.mp4` and so on. Without a list it records generations 0, 10, 50 and the last; give your own as `--milestones 0,40,last`. Every generation is checked before any video is written.
+- **Grid.** With four milestones, `--grid` also records `grid.mp4`: the four rounds side by side in a 2 × 2 grid, in list order from the top left, all starting at once. Each cell is labeled with its generation and shows the farm, the critters with their elites' stars, and the foxes, without the HUD, gauges, highlight or brain view, which would be too small to read. When a cell's round ends, the cell keeps its last frame and its label says when the round ended. The grid lasts as long as the longest round, plus 3 seconds.
+- **Not in git.** Videos are git-ignored (`*.mp4`). Recording the same round again draws the same frames, so a deleted video is rebuilt by running its command again. If anything fails, or you press Ctrl+C, no half-written video is left behind.
+
+## Charts
+
+`farm plot` draws a run's charts for the slides from its `metrics.csv`. It needs no saved generation, so it works on a run that is still training:
+
+```sh
+uv run farm plot --run reference
+uv run farm plot --run runs/20261202-143005_first --out-dir out/charts --milestones 0,20,last
+```
+
+It writes three charts into `--out-dir` (default `presentation/assets/charts/`), each as an `.svg` and a 1920 × 1080 `.png`, on a dark background to match the slides:
+
+- **`fitness`**: seconds alive per generation, one panel per species: the best, mean and median critter, under a dashed line at the round cap (180 s), the most a critter can live.
+- **`deaths`**: how each generation's 40 critters per species ended their round, stacked: caught by a fox, starved, or still alive at the end.
+- **`apples`**: the mean apples eaten per critter, one line per species.
+
+With one round per generation, values jump from one generation to the next, so each series is drawn twice: each generation's value, faint, and its average over 9 generations, solid (the `deaths` bands show the average only). Thin dotted lines mark the generations of the milestone videos, 0, 10, 50 and the last by default; give the same list as to `farm record` with `--milestones 0,40,last`. A milestone past the run's last generation is an error, and nothing is written.
+
+Plotting the same run twice writes the same bytes, so the reference run's charts are committed and only change when its data does.
+
 ## The reference run
 
-`reference/` keeps one run of 300 generations, trained with the default configuration and run seed 0: its `config.json`, `metrics.csv`, `best.npz` and five skill levels, plus `eval.csv` from `farm eval`. It does not keep the `generations/` folder (about 45 MB). The brain view, the videos, the charts and the presentation start from this run.
+`reference/` keeps one run of 300 generations, trained with the default configuration and run seed 0: its `config.json`, `metrics.csv`, `best.npz` and five skill levels, plus `eval.csv` from `farm eval`. Of the `generations/` folder (about 45 MB), it keeps only generations 10 and 50, the milestones of the videos that no level holds. The brain view, the videos, the charts and the presentation start from this run.
 
 Watch it like any run:
 
@@ -209,7 +248,7 @@ uv run farm watch --run reference --level dumb
 uv run farm watch --run reference --best
 ```
 
-Its levels are generations 0, 12, 40, 94 and 299, so `--gen` takes those numbers or `last`. With `--until-all-dead`, the `best` level's round goes on to 264 s, with 17 foxes at the end, and the best mix's to 141 s.
+Its levels are generations 0, 12, 40, 94 and 299, and with generations 10 and 50, `--gen` takes those seven numbers or `last`. With `--until-all-dead`, the `best` level's round goes on to 264 s, with 17 foxes at the end, and the best mix's to 141 s.
 
 Its evaluation, `reference/eval.csv`, meets criterion S1 for every species:
 
@@ -239,9 +278,10 @@ d=$(ls -d runs/*_reference | tail -1)
 uv run farm eval --run $d --out $d/eval.csv
 cp $d/config.json $d/metrics.csv $d/best.npz $d/eval.csv reference/
 cp $d/levels/*.npz reference/levels/
+cp $d/generations/gen_0010.npz $d/generations/gen_0050.npz reference/generations/
 ```
 
-`tests/test_reference.py` checks that `reference/` still matches the code: its configuration equals the defaults, its `best` level replays to its saved results, and its evaluation meets criterion S1. When a change alters the defaults or the simulation, those tests fail: train the reference run again.
+`tests/test_reference.py` checks that `reference/` still matches the code: its configuration equals the defaults, its `best` level and generations 10 and 50 replay to their saved results, the fitness of generations 10 and 50 agrees with `metrics.csv`, and its evaluation meets criterion S1. When a change alters the defaults or the simulation, those tests fail: train the reference run again.
 
 ## Development
 

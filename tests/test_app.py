@@ -114,7 +114,7 @@ def test_writing_a_snapshot(tmp_path):
 def test_help_lists_the_subcommands():
     result = run_farm("--help")
     assert result.returncode == 0
-    for command in ("watch", "snapshot", "train", "levels", "eval"):
+    for command in ("watch", "snapshot", "train", "levels", "eval", "record", "plot"):
         assert command in result.stdout
 
 

@@ -195,7 +195,7 @@ S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result conv
 - `farm record --run <dir> --gen <n> --out <file.mp4>`: off-screen render piped to ffmpeg; H.264, 30 fps, 1920 × 1080 (the field scaled to the full width, brain view as an overlay in a corner); playable in a browser.
 - `farm record --run <dir> --milestones 0,10,50,last`: one video per milestone, plus an optional 2 × 2 grid video with generation labels.
 - `farm plot --run <dir>`: charts per species for fitness (best/mean/median), deaths by cause, and apples eaten per generation, saved as SVG and PNG.
-- Output goes to `presentation/assets/`.
+- Output goes to `presentation/assets/`: the charts to `charts/`, committed; the videos to `videos/`, git-ignored (`*.mp4`) and rebuilt by `farm record --run reference --milestones --grid`.
 
 **Done when**
 - The milestone videos and charts for the reference run exist and play or open correctly.
@@ -214,7 +214,7 @@ S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result conv
 - Slides following the outline in PRD §9.
 - Diagrams (SVG): network architecture, genome as a gene vector, the generation loop per species, crossover and mutation.
 - Code slides with the real forward-pass and generation-step code from the repo.
-- Videos and charts from S8, inline.
+- Videos and charts from S8, inline. The videos are not in git: from a fresh clone, run `uv run farm record --run reference --milestones --grid` (3 to 4 minutes) before opening the deck.
 - Speaker notes on each slide.
 
 **Done when**
