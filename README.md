@@ -5,7 +5,7 @@ A neuroevolution proof of concept. Critters of three species live on a fenced fa
 - What the POC must do and why: [docs/PRD.md](docs/PRD.md)
 - Delivery order, slice by slice: [docs/SLICES.md](docs/SLICES.md)
 
-Current state: slice S8. Critters of three species sense, think with neural networks, move, eat, starve and get caught by scripted foxes, which come in through a gate in the fence, four at first and one more every 20 seconds. A round ends on its own and scores each critter by how long it lived, and `farm train` evolves the networks over generations, one genetic algorithm per species. Any saved generation, or one of a run's five skill levels, can be replayed in a window on a cartoon farm, with stars over the elites, the highlighted critter's sensor lines and its brain view. `farm eval` measures how much longer evolved critters live, on rounds that training never plays. The farm's parameters are tuned so that every species learns: in the [reference run](#the-reference-run) kept in `reference/`, critters of generation 299 live 3.4 to 3.9 times longer than those of generation 0. For the slides, `farm record` writes any round as a 1920 × 1080 video, with the milestone generations side by side in a grid, and `farm plot` draws how each species learned.
+Current state: slice S9. Critters of three species sense, think with neural networks, move, eat, starve and get caught by scripted foxes, which come in through a gate in the fence, four at first and one more every 20 seconds. A round ends on its own and scores each critter by how long it lived, and `farm train` evolves the networks over generations, one genetic algorithm per species. Any saved generation, or one of a run's five skill levels, can be replayed in a window on a cartoon farm, with stars over the elites, the highlighted critter's sensor lines and its brain view. `farm eval` measures how much longer evolved critters live, on rounds that training never plays. The farm's parameters are tuned so that every species learns: in the [reference run](#the-reference-run) kept in `reference/`, critters of generation 299 live 3.4 to 3.9 times longer than those of generation 0. For the slides, `farm record` writes any round as a 1920 × 1080 video, with the milestone generations side by side in a grid, `farm plot` draws how each species learned, and `farm diagrams` draws the network, the genome, crossover and mutation, and the activation functions. The talk itself is a 14-slide reveal.js deck in `presentation/`, about 11 minutes, that opens offline from the file system ([Presenting](#presenting)).
 
 ## Setup
 
@@ -236,6 +236,68 @@ With one round per generation, values jump from one generation to the next, so e
 
 Plotting the same run twice writes the same bytes, so the reference run's charts are committed and only change when its data does.
 
+## Diagrams
+
+`farm diagrams` draws five diagrams for the slides, four of them from a run's best genomes, those of its last generation in `best.npz`:
+
+```sh
+uv run farm diagrams --run reference
+uv run farm diagrams --run runs/20261202-143005_first --out-dir out/diagrams
+```
+
+It writes them into `--out-dir` (default `presentation/assets/diagrams/`), as SVG on the slides' dark background:
+
+- **`network`**: the best bird's brain, 16 inputs grouped by sensor, 16 hidden neurons and the turn and throttle outputs, with one line per weight. As in the brain view, a line is blue for a positive weight and red for a negative one, and the larger the weight, the thicker and brighter the line.
+- **`genome`**: the same bird's 306 genes, colored by value: its four blocks in their matrix shapes (input to hidden weights, hidden biases, hidden to output weights, output biases), then the same genes as one flat vector, which is what crossover and mutation work on.
+- **`crossover`**: the two best birds and a child made by the training's own crossover, over genes 0 to 23, each child gene marked with the parent it came from.
+- **`mutation`**: that child before and after the training's own mutation, with the mutated genes outlined.
+- **`activations`**: tanh, the brain's activation function, beside two other common ones, the sigmoid and ReLU, on the same scale, each with its formula and its output's limits. It is the same for every run.
+
+Crossover and mutation use a fixed seed, so drawing the same run twice writes the same bytes, and the reference run's diagrams are committed. A run without `best.npz` (one still training) is an error, and nothing is written.
+
+## Presenting
+
+The talk's deck is `presentation/index.html`. It opens from the file system, with no web server and no network: reveal.js is copied into `presentation/vendor/`, and every image and video is a file in `presentation/assets/`.
+
+Its fourteen slides follow the outline in [PRD §9](docs/PRD.md#9-presentation), for a talk of about 11 minutes, and each has a speaker note.
+
+1. Record the videos once per clone, since they are not in git. It takes 3 to 4 minutes:
+
+   ```sh
+   uv run farm record --run reference --milestones --grid
+   ```
+
+   Until then, each video slide names its missing file and shows this command in place of the player.
+2. Open `presentation/index.html` in Chrome: double-click it, or run `open -a "Google Chrome" presentation/index.html` on macOS.
+
+During the talk:
+
+- **The bar** under the slides has ◀ Previous, a picker that lists every slide by number and title, the position (`2 / 14`) and Next ▶.
+- **Keys.** The arrow keys, space, Page Down and Page Up move one slide. F makes the page full screen, bar included, and Esc leaves full screen.
+- **Speaker view.** S opens it in a second window, with the current slide's note, the next slide and a timer, and it follows the deck. Allow pop-ups if Chrome asks.
+- **Videos** play without sound, from their start, when their slide opens, and stop when it closes.
+- **Reloading** the page stays on the current slide, because the address names it.
+
+Present from Chrome, where the speaker view works from the file system. If another browser refuses to open it, serve the folder and open the address it prints:
+
+```sh
+uv run python -m http.server --directory presentation
+```
+
+### Editing the deck
+
+`tests/test_deck.py` keeps the deck true to the code and the reference run:
+
+- Every number on a slide or in a note is marked with the fact it states, as in `<span data-fact="genome_size">306</span>`, and must equal what the test computes from `reference/` and its configuration. Any other digit fails the test, outside code and the equations' subscripts, so a number that is not data is written as a word: "three species".
+- Every code block names its file, as in `<code data-source="src/farm/neuro/brain.py">`, and its lines must be that file's lines, in order. A line of `...` stands for lines left out, and a block may be shown dedented as a whole.
+- Nothing loads from the network, and every file the deck names is in `presentation/`.
+
+`presentation/assets/farm.png`, on slide 3, is a frame of the reference run's best mix, and a test keeps it equal to a fresh one. Remake it after a change to the art or the simulation:
+
+```sh
+uv run farm snapshot --run reference --best --ticks 600 --out presentation/assets/farm.png
+```
+
 ## The reference run
 
 `reference/` keeps one run of 300 generations, trained with the default configuration and run seed 0: its `config.json`, `metrics.csv`, `best.npz` and five skill levels, plus `eval.csv` from `farm eval`. Of the `generations/` folder (about 45 MB), it keeps only generations 10 and 50, the milestones of the videos that no level holds. The brain view, the videos, the charts and the presentation start from this run.
@@ -305,6 +367,10 @@ Code layout:
 | `src/farm/evaluation.py` | `farm eval`: the evaluation seeds, playing generations on them, the improvement and criterion S1 |
 | `src/farm/replay.py` | What a window or snapshot plays: a generation, a level, the best mix, random brains or the empty farm, with its elites and rank order |
 | `src/farm/app.py` | The watch window with its playback keys, and headless snapshots |
+| `src/farm/record.py` | `farm record`: rounds rendered off-screen to `.mp4`, and the milestone grid |
+| `src/farm/charts.py` | `farm plot`: the fitness, deaths and apples charts |
+| `src/farm/diagrams.py` | `farm diagrams`: the network, genome, crossover and mutation diagrams |
 | `src/farm/cli.py` | The `farm` command |
 | `assets/` | The farm's art (grass, dirt, fence, gate) and the sprites |
+| `presentation/` | The reveal.js deck (`index.html`, `deck.css`, `deck.js`), its assets and the vendored reveal.js |
 | `openspec/` | One OpenSpec change per slice |

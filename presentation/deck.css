@@ -1,0 +1,722 @@
+/*
+ * The deck's look, on top of reveal.js's black theme: the palette of the charts
+ * and the brain view, the slide layout, and the navigation bar under the slides.
+ */
+
+:root {
+  --deck-surface: #191919;
+  --deck-raised: #232323;
+  --deck-line: #383838;
+  --deck-ink: #efefef;
+  --deck-ink-muted: #9c9c9c;
+  --deck-accent: #338ced;
+  --deck-negative: #eb6263;
+  --deck-bar-height: 56px;
+  --deck-pad-x: 96px;
+  --deck-pad-y: 72px;
+
+  --r-background-color: var(--deck-surface);
+  --r-main-color: var(--deck-ink);
+  --r-main-font-size: 36px;
+  --r-heading-color: var(--deck-ink);
+  --r-heading-text-transform: none;
+  --r-heading-margin: 0 0 40px 0;
+  --r-heading1-size: 96px;
+  --r-heading2-size: 64px;
+  --r-heading3-size: 44px;
+  --r-link-color: var(--deck-accent);
+  --r-link-color-hover: var(--deck-accent);
+  --r-code-font: "SF Mono", Menlo, Consolas, monospace;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--deck-surface);
+}
+
+/* ---- The deck above the bar -------------------------------------------- */
+
+#deck {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: calc(100% - var(--deck-bar-height));
+}
+
+.speaker-preview #deck {
+  height: 100%;
+}
+
+.speaker-preview .deck-bar {
+  display: none;
+}
+
+/* ---- Slides ------------------------------------------------------------ */
+
+.reveal .slides {
+  text-align: left;
+}
+
+.reveal .slides > section {
+  box-sizing: border-box;
+  height: 100%;
+  padding: var(--deck-pad-y) var(--deck-pad-x);
+}
+
+.reveal .slides > section.full {
+  padding: 0;
+}
+
+.reveal p.lead {
+  color: var(--deck-ink-muted);
+}
+
+/* ---- Videos ------------------------------------------------------------ */
+
+.reveal .video-slide video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  object-fit: contain;
+  background: var(--deck-surface);
+}
+
+.reveal .over-video {
+  position: absolute;
+  top: 40px;
+  left: 48px;
+  margin: 0;
+  padding: 12px 24px;
+  border-radius: 8px;
+  background: rgba(25, 25, 25, 0.8);
+}
+
+.reveal .missing-video {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2px dashed var(--deck-line);
+  background: var(--deck-raised);
+  color: var(--deck-ink);
+  text-align: center;
+}
+
+.reveal .missing-video p {
+  margin: 0;
+}
+
+.reveal .missing-video code {
+  font-family: var(--r-code-font);
+  font-size: 30px;
+  color: var(--deck-ink);
+}
+
+.reveal .missing-video code.command {
+  margin-top: 8px;
+  padding: 16px 28px;
+  border-radius: 8px;
+  background: var(--deck-surface);
+}
+
+/* ---- Navigation bar ---------------------------------------------------- */
+
+.deck-bar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  height: var(--deck-bar-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border-top: 1px solid var(--deck-line);
+  background: var(--deck-surface);
+  color: var(--deck-ink);
+  color-scheme: dark;
+  font-family: "Source Sans Pro", Helvetica, sans-serif;
+  font-size: 18px;
+}
+
+.deck-bar button,
+.deck-bar select {
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--deck-line);
+  border-radius: 6px;
+  background: var(--deck-raised);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.deck-bar select {
+  width: 360px;
+}
+
+.deck-bar button:hover:not(:disabled),
+.deck-bar select:hover {
+  border-color: var(--deck-ink-muted);
+}
+
+.deck-bar button:disabled {
+  color: var(--deck-ink-muted);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.deck-position {
+  min-width: 72px;
+  color: var(--deck-ink-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* ---- Slide content ----------------------------------------------------- */
+
+.reveal h1,
+.reveal h2 {
+  letter-spacing: -0.01em;
+}
+
+.reveal p,
+.reveal li {
+  line-height: 1.35;
+}
+
+.reveal .small {
+  font-size: 30px;
+}
+
+.reveal .muted {
+  color: var(--deck-ink-muted);
+}
+
+.reveal b,
+.reveal strong {
+  font-weight: 600;
+}
+
+.reveal ul {
+  display: block;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reveal ul li {
+  position: relative;
+  margin: 0 0 18px 0;
+  padding-left: 32px;
+}
+
+.reveal ul li::before {
+  content: "";
+  position: absolute;
+  top: 0.55em;
+  left: 4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--deck-accent);
+}
+
+.reveal .cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 64px;
+  align-items: start;
+}
+
+.reveal .stack {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.reveal .card {
+  padding: 28px 36px;
+  border-radius: 14px;
+  background: var(--deck-raised);
+}
+
+.reveal .card.accent {
+  box-shadow: inset 6px 0 0 var(--deck-accent);
+}
+
+.reveal .card h3 {
+  margin: 0 0 12px 0;
+  font-size: 40px;
+}
+
+.reveal .card p {
+  margin: 0;
+}
+
+.reveal .card p + p {
+  margin-top: 12px;
+}
+
+.reveal .quote {
+  margin: 0;
+  font-size: 56px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.reveal figure {
+  margin: 0;
+}
+
+.reveal img {
+  display: block;
+  max-width: 100%;
+  margin: 0;
+}
+
+/* Over a full-slide video: the title and a line under it. */
+.reveal .over-video-line {
+  position: absolute;
+  top: 196px;
+  left: 48px;
+  margin: 0;
+  padding: 8px 24px;
+  border-radius: 8px;
+  background: rgba(25, 25, 25, 0.8);
+  color: var(--deck-ink);
+}
+
+/* Equations: serif italic, as in print. */
+.reveal .math {
+  font-family: "Times New Roman", Georgia, serif;
+  font-style: italic;
+  font-size: 1.15em;
+  white-space: nowrap;
+}
+
+.reveal .math .op {
+  font-style: normal;
+}
+
+/* ---- Tables ------------------------------------------------------------ */
+
+.reveal table {
+  border-collapse: collapse;
+  margin: 0;
+}
+
+.reveal table th,
+.reveal table td {
+  padding: 10px 24px 10px 0;
+  border-bottom: 1px solid var(--deck-line);
+  text-align: left;
+}
+
+.reveal table th {
+  color: var(--deck-ink-muted);
+  font-weight: 400;
+}
+
+.reveal table .num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.reveal table tr.other td {
+  color: var(--deck-ink-muted);
+}
+
+/* ---- Loop diagrams: learning by evolution, the generation loop -------- */
+
+.reveal svg.loop {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.reveal svg.loop .box {
+  fill: var(--deck-raised);
+  stroke: var(--deck-line);
+  stroke-width: 2;
+}
+
+.reveal svg.loop .box.accent {
+  stroke: var(--deck-accent);
+}
+
+.reveal svg.loop .arrow {
+  fill: none;
+  stroke: var(--deck-accent);
+  stroke-width: 4;
+}
+
+.reveal svg.loop .head {
+  fill: var(--deck-accent);
+}
+
+.reveal svg.loop text {
+  fill: var(--deck-ink);
+  font-family: "Source Sans Pro", Helvetica, sans-serif;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.reveal svg.loop .title {
+  font-size: 40px;
+  font-weight: 600;
+}
+
+.reveal svg.loop .note {
+  fill: var(--deck-ink-muted);
+  font-size: 28px;
+}
+
+.reveal svg.loop .label {
+  font-size: 30px;
+}
+
+/* ---- Learning by evolution: fitness ------------------------------------ */
+
+.reveal .formula {
+  margin: 4px 0 8px 0;
+  font-size: 44px;
+  font-weight: 600;
+}
+
+.reveal .accent-ink {
+  color: var(--deck-accent);
+}
+
+.reveal svg.timeline {
+  margin: 4px 0 12px 0;
+}
+
+.reveal svg.timeline .track {
+  fill: none;
+  stroke: var(--deck-line);
+  stroke-width: 6;
+}
+
+.reveal svg.timeline .life {
+  fill: none;
+  stroke: var(--deck-accent);
+  stroke-width: 12;
+  stroke-linecap: round;
+}
+
+.reveal svg.timeline .mark {
+  fill: none;
+  stroke: var(--deck-negative);
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+.reveal svg.timeline .stop {
+  fill: none;
+  stroke: var(--deck-ink-muted);
+  stroke-width: 4;
+}
+
+/* ---- The farm --------------------------------------------------------- */
+
+.reveal .farm-layout {
+  display: grid;
+  grid-template-columns: 940px 1fr;
+  gap: 56px;
+  align-items: start;
+}
+
+.reveal .farm-layout img {
+  width: 940px;
+  border-radius: 10px;
+}
+
+.reveal .farm-layout .rules {
+  margin-top: 28px;
+}
+
+.reveal .farm-layout .rules li {
+  margin-bottom: 10px;
+}
+
+/* ---- No instructions: the senses ------------------------------------- */
+
+.reveal .senses th,
+.reveal .senses td {
+  padding: 12px 28px 12px 0;
+}
+
+.reveal .senses td.dot {
+  text-align: center;
+}
+
+.reveal .senses td.dot::before {
+  content: "";
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--deck-ink-muted);
+  border-radius: 50%;
+  background: var(--deck-line);
+  vertical-align: middle;
+}
+
+.reveal .senses .what {
+  color: var(--deck-ink-muted);
+}
+
+/* ---- Code -------------------------------------------------------------- */
+
+.reveal pre {
+  width: 100%;
+  margin: 0;
+  box-shadow: none;
+  font-size: 21px;
+  line-height: 1.5;
+}
+
+.reveal pre code,
+.reveal pre code.hljs {
+  max-height: none;
+  padding: 24px 28px;
+  border-radius: 12px;
+  background: var(--deck-raised);
+  font-family: var(--r-code-font);
+}
+
+.reveal .code-caption {
+  margin: 0 0 12px 0;
+  color: var(--deck-ink-muted);
+  font-size: 26px;
+}
+
+.reveal .code-caption code {
+  font-family: var(--r-code-font);
+  font-size: 0.9em;
+  color: var(--deck-ink);
+}
+
+/* ---- How a neural network works --------------------------------------- */
+
+.reveal .neuron-layout {
+  display: grid;
+  grid-template-columns: 940px 1fr;
+  gap: 56px;
+  align-items: start;
+}
+
+.reveal svg.neuron .node {
+  fill: var(--deck-raised);
+  stroke: var(--deck-ink-muted);
+  stroke-width: 3;
+}
+
+.reveal svg.neuron .node.accent {
+  stroke: var(--deck-accent);
+  stroke-width: 4;
+}
+
+/* The weights wear the network diagram's colors: blue positive, red negative. */
+.reveal svg.neuron .weight {
+  fill: none;
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+.reveal svg.neuron .weight.positive {
+  stroke: var(--deck-accent);
+}
+
+.reveal svg.neuron .weight.negative {
+  stroke: var(--deck-negative);
+}
+
+.reveal svg.neuron .squash {
+  fill: none;
+  stroke: var(--deck-ink);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.reveal svg.neuron .sigma {
+  font-size: 52px;
+}
+
+.reveal svg.loop text.start {
+  text-anchor: start;
+}
+
+.reveal svg.loop text.end {
+  text-anchor: end;
+}
+
+.reveal .neuron-layout .equation {
+  margin: 8px 0 16px 0;
+  font-size: 44px;
+}
+
+/* ---- Activation functions --------------------------------------------- */
+
+.reveal .why-tanh {
+  margin-top: 20px;
+}
+
+.reveal .why-tanh code {
+  font-family: var(--r-code-font);
+  font-size: 0.9em;
+}
+
+/* ---- The brain -------------------------------------------------------- */
+
+.reveal .brain-layout {
+  display: grid;
+  grid-template-columns: 780px 1fr;
+  gap: 48px;
+  align-items: start;
+}
+
+.reveal .brain-layout img {
+  width: 780px;
+}
+
+.reveal .step {
+  margin: 0 0 8px 0;
+  color: var(--deck-ink-muted);
+  font-size: 26px;
+}
+
+/* One hidden neuron's sum, written out a term per row: the plus signs, the
+   weights and the senses each in their own aligned column. */
+.reveal .sum {
+  display: grid;
+  grid-template-columns: max-content max-content 1fr;
+  column-gap: 12px;
+  align-items: baseline;
+  margin: 0 0 24px 0;
+  font-size: 34px;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.reveal .sum .lhs,
+.reveal .sum .plus {
+  text-align: right;
+}
+
+.reveal .sum .sense {
+  font-family: "Source Sans Pro", Helvetica, sans-serif;
+  font-style: normal;
+  font-size: 0.82em;
+}
+
+.reveal .output-sum {
+  margin: 0 0 28px 0;
+  font-size: 34px;
+}
+
+/* ---- The genome ------------------------------------------------------- */
+
+.reveal .genome-sum {
+  margin: 0 0 16px 0;
+  font-size: 40px;
+}
+
+.reveal .genome-sum .total {
+  color: var(--deck-accent);
+  font-weight: 600;
+}
+
+.reveal img.wide {
+  width: 100%;
+}
+
+/* ---- The generation loop ---------------------------------------------- */
+
+.reveal .loop-layout {
+  display: grid;
+  grid-template-columns: 620px 1fr;
+  gap: 56px;
+  align-items: start;
+}
+
+.reveal svg.loop.flow .label {
+  font-size: 32px;
+  font-weight: 600;
+}
+
+.reveal svg.loop.flow .note {
+  font-size: 24px;
+}
+
+/* ---- Crossover and mutation ------------------------------------------- */
+
+.reveal .operators img + img {
+  margin-top: 28px;
+}
+
+/* ---- Evolution in video, fitness: full slide, with their own labels ---- */
+
+/* The title stays in the slide picker and for screen readers, but the grid
+   video and the chart carry their own labels, which a title box would cover. */
+.reveal .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.reveal .chart-slide img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+
+/* ---- What each species learned ---------------------------------------- */
+
+.reveal table.learned {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.reveal table.learned th,
+.reveal table.learned td {
+  padding: 18px 32px 18px 0;
+  vertical-align: top;
+}
+
+.reveal table.learned th,
+.reveal table.learned td.num {
+  white-space: nowrap;
+}
+
+.reveal table.learned td:last-child {
+  padding-right: 0;
+}
+
+.reveal table.learned .factor {
+  color: var(--deck-accent);
+  font-weight: 600;
+}
+
+/* ---- Limits and next steps -------------------------------------------- */
+
+.reveal .open-question {
+  margin-top: 24px;
+}

@@ -210,12 +210,13 @@ S1–S5 form the minimum loop: simulate, evolve, watch. S6 makes the result conv
 **Goal:** The reveal.js deck that tells the story, for a technical audience.
 
 **Delivers**
-- `presentation/index.html` with reveal.js vendored for offline use.
-- Slides following the outline in PRD §9.
-- Diagrams (SVG): network architecture, genome as a gene vector, the generation loop per species, crossover and mutation.
-- Code slides with the real forward-pass and generation-step code from the repo.
+- `presentation/index.html`: 14 slides following the outline in PRD §9, for a talk of about 11 minutes, with a speaker note on each. reveal.js 6.0.2 is vendored in `presentation/vendor/`, so the deck opens from the file system, offline.
+- A navigation bar under the slides (Previous, a slide picker, the position, Next), the keyboard, full screen and the speaker view. A video plays when its slide opens and stops when it closes; a missing video names its file and the command that records it.
+- `farm diagrams --run <dir>`: SVG diagrams of the network, the genome as matrices and as a gene vector, crossover and mutation, drawn from the run's two best genomes, and of tanh beside the sigmoid and ReLU, into `presentation/assets/diagrams/` and committed. The RL loop and the generation loop are HTML and inline SVG in the deck.
+- `presentation/assets/farm.png`: a frame of the farm, from `farm snapshot --run reference --best --ticks 600`.
+- Code slides with the real forward-pass (`layers`) and generation-step (`next_generation`) code from the repo.
 - Videos and charts from S8, inline. The videos are not in git: from a fresh clone, run `uv run farm record --run reference --milestones --grid` (3 to 4 minutes) before opening the deck.
-- Speaker notes on each slide.
+- `tests/test_deck.py`: the deck loads nothing from the network, every marked number equals the reference run's, an unmarked digit fails, and every code snippet is the repository's code.
 
 **Done when**
 - Opening `presentation/index.html` in a browser, offline, shows every slide with working videos.

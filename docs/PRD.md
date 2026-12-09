@@ -264,28 +264,31 @@ The animal sprites are 284 px source images. They are scaled down once at load t
 - **Evaluate**: `farm eval --run <dir> --gens 0,last --seeds 10` plays each listed generation alone on the farm, one round per evaluation seed, and prints per species and generation the mean lifetime, apples eaten and deaths by cause, then each species' improvement from the first listed generation to the last and whether criterion S1 (§11) is met. The evaluation seeds are fixed and the same for every run, and training never plays them. `--out` writes the rows as CSV.
 - **Record**: `farm record` renders a round off-screen and pipes frames to ffmpeg to produce an H.264 `.mp4`, one tick per frame at 30 fps, holding the last frame for 3 s. It takes the same rounds as `farm snapshot`. `--highlight SPECIES` picks the highlighted species, whose brain view is on unless `--no-brain` is given. `--milestones` renders one video per listed generation (default: 0, 10, 50, final), named `gen_NNNN.mp4`, into `presentation/assets/videos/`, and `--grid` adds a 2 × 2 grid video comparing four of them side by side: each cell labeled with its generation, without HUD, gauges, highlight or brain view, holding its last frame once its round has ended. Videos are git-ignored (`*.mp4`, about 115 MB for the reference run): recording the same round draws the same frames, so one command rebuilds them.
 - **Charts**: `farm plot --run DIR` turns a run's `metrics.csv` into three charts for the slides, each an SVG and a 1920 × 1080 PNG on a dark background, into `presentation/assets/charts/` (`--out-dir` to change it): fitness (best/mean/median seconds alive, one panel per species, under the round cap), deaths by cause (caught, starved or alive at the end, stacked, one panel per species), and apples eaten per critter (one line per species). Each generation's raw value is drawn faint under its 9-generation average, and the milestone generations of the videos (`--milestones`, default 0, 10, 50 and the last) are marked on every panel. Plotting the same run twice writes the same bytes, so the charts are committed.
+- **Diagrams**: `farm diagrams --run DIR` draws five SVG diagrams for the slides into `presentation/assets/diagrams/` (`--out-dir` to change it). Four come from the best genomes of a run's last generation (`best.npz`): the first species' best network (one line per weight, colored by sign as in the brain view, §8.3), its genome (the four weight blocks as matrices, then the same 306 genes as one vector), a crossover of the two best genomes, and a mutation of the child. The fifth, `activations`, draws tanh, the brain's activation function, beside the sigmoid and ReLU on one scale. Crossover and mutation run the training's own operators (§6.2) with a fixed seed, so drawing the same run twice writes the same bytes, and the diagrams are committed.
 
 ## 9. Presentation
 
-- Format: reveal.js, stored in `presentation/` in this repo, with reveal.js vendored so it works offline. Videos and charts play inline. The charts are committed; the videos are not, and `farm record --run reference --milestones --grid` writes them into `presentation/assets/videos/` before the deck is opened.
+- Format: reveal.js 6.0.2, vendored in `presentation/vendor/`, so `presentation/index.html` opens from the file system with no web server and no network. Videos, charts and diagrams show inline. The charts, the diagrams and a frame of the farm (`assets/farm.png`, from `farm snapshot`) are committed; the videos are not, and `farm record --run reference --milestones --grid` writes them into `presentation/assets/videos/` before the deck is opened. A video slide whose file is missing names the file and shows that command in place of the player.
 - Language: English.
 - Audience: software engineers. Equations, numpy snippets and diagrams are welcome.
+- Length: a talk of about 11 minutes, 14 slides of about 45 seconds, each with a speaker note of at most about 130 words.
+- Navigation: a bar under the slides, always visible, with Previous, a picker that lists every slide by number and title, the position (`5 / 14`) and Next. The arrow keys, space and Page Up/Down also move one slide; F makes the page full screen, bar included; S opens the speaker view, with the note, the next slide and a timer. A video plays muted from its start when its slide opens and stops when the slide closes.
 - Outline:
-  1. Teaser: final-generation video.
-  2. RL in one slide: agent, environment, observation, action, reward, policy.
-  3. Two ways to learn a policy: gradients (Q-learning, PPO) vs. evolution. Why this POC uses evolution.
-  4. The farm: rules for apples, energy, foxes, round end.
-  5. Three species, three bodies: the trade-off table.
-  6. No instructions: we choose only the senses and the fitness. "We never told them to eat."
-  7. The critter's senses: the 16 inputs.
-  8. The brain: 16 → 16 → 2 diagram, forward-pass equations, batched numpy code.
-  9. The genome: weights flattened into a 306-gene vector.
-  10. The generation loop: evaluate, rank, select, cross over, mutate, once per species.
-  11. Selection, crossover and mutation, one illustrated slide each.
-  12. Evolution in video: generation 0, 10, 50, final (and the 2 × 2 grid).
-  13. Charts: fitness curves and causes of death, per species.
-  14. What each species learned, and whether a selfish herd emerged.
-  15. Limits and next steps: NEAT, co-evolving foxes, comparing with PPO, the same brain in another game.
+  1. Critters that learn to survive: the last generation's video, full slide.
+  2. Learning by evolution: the RL loop (agent, environment, observation, action, reward, policy). The reward here is fitness: how it is computed (ticks alive, until the critter starves or is caught, or the round ends), and how evolution uses it.
+  3. The farm: a frame of the farm; the rules for apples, energy, foxes and the round's end; the three species against the fox.
+  4. No instructions: the 16 senses, and fitness as time alive. "We never told them to eat."
+  5. How a neural network works, for newcomers: one neuron that turns toward the apple and away from the fox, with weights, a bias and tanh; layers; learning as finding the weights.
+  6. Activation functions, for newcomers: tanh beside the sigmoid and ReLU, and why tanh suits the turn and the throttle.
+  7. The brain: the 16 → 16 → 2 network of the best bird, the forward pass written out (one hidden neuron as a weight times each sense, plus a bias, inside tanh; then the outputs from the hidden values), and the batched numpy code.
+  8. The genome: the weights as four matrices, and as one vector of 306 genes.
+  9. The generation loop: play a round, rank, keep the elites, pick parents, cross over, mutate, once per species, with the code.
+  10. Crossover and mutation, on real genes of the two best birds.
+  11. Evolution in video: generations 0, 10, 50 and 299 in the 2 × 2 grid.
+  12. Fitness over the generations: the fitness chart, full slide.
+  13. What each species learned: the mean lifetime in generations 0 and 299 on the evaluation seeds, the factor, and one line on each species' behavior.
+  14. Limits and next steps: NEAT, co-evolving the foxes, comparing with PPO, the same brain in another game. Whether a selfish herd emerged (§5.1) is left as an open question: it has not been measured.
+- Checks: `tests/test_deck.py` keeps the deck offline, checks every number on a slide or in a note against the reference run, and checks every code snippet against the repository's code.
 
 ## 10. Tech stack and constraints
 
@@ -312,7 +315,7 @@ Measured on the reference run (`reference/`, §7), trained in S6 and again in S7
 - S2: met. The user watched the reference run's `best` and `dumb` levels and its best mix, and saw the trained critters flee the foxes, unlike those of generation 0. Checked again on the run trained in S7a: in the `best` level the critters eat and flee the foxes coming in through the gate.
 - S3: met. Training took 11.3 minutes for 300 generations on an Apple M5 Max, 2.25 s per round on average. One round of generation 299, which runs to the 180 s tick cap, takes 2.7 s.
 - S4: met. The `best` level, replayed with its saved round seed, reproduces its saved results (`tests/test_reference.py` checks it). Training again with the same command rebuilds the same run, byte for byte.
-- S5: in progress. `reference/` holds `best.npz`. S8 added the charts, committed in `presentation/assets/charts/`, and the milestone videos: `uv run farm record --run reference --milestones --grid` writes generations 0, 10, 50 and 299 and the 2 × 2 grid into `presentation/assets/videos/` in 3 to 4 minutes on an Apple M5 Max, about 115 MB. The presentation comes in S9.
+- S5: met. `reference/` holds `best.npz`. The charts (S8), the diagrams and the reveal.js deck (S9) are committed in `presentation/`. The milestone videos are git-ignored: `uv run farm record --run reference --milestones --grid` writes generations 0, 10, 50 and 299 and the 2 × 2 grid into `presentation/assets/videos/` in 3 to 4 minutes on an Apple M5 Max, about 115 MB.
 
 ## 12. Risks and mitigations
 

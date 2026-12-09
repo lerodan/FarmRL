@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Farm: critters that learn to survive</title>
+  <link rel="stylesheet" href="vendor/reveal.js/reset.css">
+  <link rel="stylesheet" href="vendor/reveal.js/reveal.css">
+  <link rel="stylesheet" href="vendor/reveal.js/theme/black.css">
+  <link rel="stylesheet" href="vendor/reveal.js/plugin/highlight/monokai.css">
+  <link rel="stylesheet" href="deck.css">
+</head>
+<body>
+  <div class="reveal" id="deck">
+    <div class="slides">
+
+      <section class="full video-slide">
+        <video src="assets/videos/gen_0299.mp4" muted playsinline preload="metadata"></video>
+        <h1 class="over-video">Critters that learn to survive</h1>
+        <p class="over-video-line">Generation <span data-fact="gen.last">299</span> of a genetic algorithm. Nobody told them what to do.</p>
+        <aside class="notes">
+          This is generation <span data-fact="gen.last">299</span> of a farm where nobody wrote a single rule.
+          Birds, rabbits and mice eat apples to stay alive, and foxes come in through the gate to catch them.
+          Each critter has its own small neural network, and its genes are the network's weights.
+          No one told them to eat or to run: a genetic algorithm kept the critters that lived longest
+          and bred them, round after round.
+          In the next ten minutes: how reinforcement learning frames this, the brain and its genome,
+          the generation loop, and what each species learned.
+          Talk over the video; it keeps playing, and stops when you move on.
+        </aside>
+      </section>
+
+      <section>
+        <h2>Learning by evolution</h2>
+        <div class="cols">
+          <div>
+            <svg class="loop" viewBox="0 0 760 520" role="img" aria-label="The reinforcement learning loop">
+              <rect class="box accent" x="20" y="170" width="290" height="190" rx="16"/>
+              <text class="title" x="165" y="240">Agent</text>
+              <text class="note" x="165" y="300">policy: what to do</text>
+              <rect class="box" x="450" y="170" width="290" height="190" rx="16"/>
+              <text class="title" x="595" y="240">Environment</text>
+              <text class="note" x="595" y="300">the farm</text>
+              <path class="arrow" d="M165,160 C165,50 595,50 595,148"/>
+              <path class="head" d="M581,140 L595,168 L609,140 z"/>
+              <text class="label" x="380" y="52">action</text>
+              <path class="arrow" d="M595,370 C595,480 165,480 165,382"/>
+              <path class="head" d="M151,390 L165,362 L179,390 z"/>
+              <text class="label" x="380" y="490">observation, reward</text>
+            </svg>
+            <p class="small muted">Here the agent is a critter's brain. It observes what it senses, acts by turning and running, and its reward is staying alive.</p>
+          </div>
+          <div class="stack">
+            <div class="card accent">
+              <h3>The reward: fitness</h3>
+              <p class="formula">fitness = <span class="accent-ink">ticks alive</span></p>
+              <svg class="loop timeline" viewBox="0 0 700 118" role="img" aria-label="A critter's life on the round's timeline: its fitness is the ticks from the start of the round until it starves or is caught">
+                <path class="track" d="M20,62 H680"/>
+                <path class="life" d="M20,62 H430"/>
+                <path class="mark" d="M418,50 L442,74 M442,50 L418,74"/>
+                <path class="stop" d="M680,46 V78"/>
+                <text class="note" x="225" y="26">ticks alive</text>
+                <text class="note" x="430" y="26">starved or caught</text>
+                <text class="note start" x="20" y="104">round starts</text>
+                <text class="note end" x="680" y="104">round ends</text>
+              </svg>
+              <p class="small">A tick is one step of the simulation, <span data-fact="tps">30</span> per second. A critter still alive when the round ends scores the round's length, at most <span data-fact="round.cap">180</span> s.</p>
+            </div>
+            <div class="card">
+              <h3>How evolution uses it</h3>
+              <p class="small">One number per critter, known only when its life is over. Each species is ranked by it, and the best breed the next generation. No one ever says which move was right.</p>
+            </div>
+          </div>
+        </div>
+        <aside class="notes">
+          Reinforcement learning in one picture: an agent observes its environment, acts, and gets a reward.
+          Its policy maps what it observes to what it does, and learning means finding a policy that earns more reward.
+          Here the agent is one critter's brain: it senses the farm, turns and runs, and its reward is its fitness.
+          Fitness is simply how long it stayed alive, counted in ticks, <span data-fact="tps">30</span> per second,
+          from the start of the round until it starves or a fox catches it.
+          A critter still alive at the end gets the round's length, at most <span data-fact="round.cap">180</span> seconds.
+          One number per critter, known only once its life is over; nobody says which move was good.
+          Evolution needs nothing more: rank the critters by it, and let the best breed.
+        </aside>
+      </section>
+
+      <section>
+        <h2>The farm</h2>
+        <div class="farm-layout">
+          <div>
+            <img src="assets/farm.png" alt="A frame of the farm: critters of three species, apples, foxes and the gate in the bottom fence">
+            <ul class="rules small">
+              <li><b>Apples:</b> <span data-fact="apples.initial">70</span> at the start, then one more every tick, up to <span data-fact="apples.max">200</span>.</li>
+              <li><b>Energy</b> is seconds of life left. An apple adds some, up to a reserve. At zero, the critter starves.</li>
+              <li><b>Foxes</b> come in through the gate after <span data-fact="fox.grace">3</span> s, <span data-fact="fox.count">4</span> at first, then one more every <span data-fact="fox.every">20</span> s, and chase the nearest critter.</li>
+              <li><b>A round</b> ends at <span data-fact="round.cap">180</span> s, or when every species is down to <span data-fact="round.end_alive">2</span>.</li>
+            </ul>
+          </div>
+          <div>
+            <table class="species small">
+              <thead>
+                <tr><th></th><th class="num">speed</th><th class="num">per apple</th><th class="num">reserve</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>bird</td><td class="num"><span data-fact="speed.bird">8</span></td><td class="num"><span data-fact="energy.bird">6</span> s</td><td class="num"><span data-fact="reserve.bird">15</span> s</td></tr>
+                <tr><td>rabbit</td><td class="num"><span data-fact="speed.rabbit">6.75</span></td><td class="num"><span data-fact="energy.rabbit">8</span> s</td><td class="num"><span data-fact="reserve.rabbit">20</span> s</td></tr>
+                <tr><td>mouse</td><td class="num"><span data-fact="speed.mouse">6.25</span></td><td class="num"><span data-fact="energy.mouse">15</span> s</td><td class="num"><span data-fact="reserve.mouse">35</span> s</td></tr>
+                <tr class="other"><td>fox</td><td class="num"><span data-fact="fox.speed">4.5</span></td><td class="num">&ndash;</td><td class="num">&ndash;</td></tr>
+              </tbody>
+            </table>
+            <p class="small muted">Speed in pixels per tick. Every critter outruns a fox. The bird is fastest and hungriest; the mouse is slowest, with the largest reserve.</p>
+          </div>
+        </div>
+        <aside class="notes">
+          The farm is a fenced field; every round starts with the critters mixed in the dirt courtyard.
+          Apples keep growing, <span data-fact="apples.initial">70</span> at the start and up to <span data-fact="apples.max">200</span>, so food is never scarce: finding it is the skill.
+          Energy is seconds of life left. An apple adds some, up to a reserve, and at zero a critter starves.
+          After <span data-fact="fox.grace">3</span> seconds the foxes walk in through the gate, and one more comes every <span data-fact="fox.every">20</span> seconds, so the farm gets more dangerous.
+          Foxes are scripted: they chase the nearest critter.
+          The three species have different bodies but the same brain design.
+          Every critter outruns a fox, but the bird is fast and hungry, and the mouse slow with a big reserve.
+        </aside>
+      </section>
+
+      <section>
+        <h2>No instructions</h2>
+        <div class="cols">
+          <div>
+            <p class="small muted">What a critter senses: <span data-fact="inputs">16</span> numbers, each relative to its own heading.</p>
+            <table class="senses small">
+              <thead>
+                <tr><th></th><th>left-right</th><th>behind-ahead</th><th>far-near</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>apple <span class="what">nearest</span></td><td class="dot"></td><td class="dot"></td><td class="dot"></td></tr>
+                <tr><td>fox <span class="what">nearest</span></td><td class="dot"></td><td class="dot"></td><td class="dot"></td></tr>
+                <tr><td>fox <span class="what">second</span></td><td class="dot"></td><td class="dot"></td><td class="dot"></td></tr>
+                <tr><td>fence <span class="what">nearest point</span></td><td class="dot"></td><td class="dot"></td><td class="dot"></td></tr>
+                <tr><td>neighbor <span class="what">nearest critter</span></td><td class="dot"></td><td class="dot"></td><td class="dot"></td></tr>
+                <tr><td>energy <span class="what">its own</span></td><td class="dot"></td><td colspan="2" class="what">how full its reserve is</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="stack">
+            <div class="card accent">
+              <h3>The only score</h3>
+              <p class="small">Fitness, the time a critter stays alive. Nothing else counts.</p>
+            </div>
+            <p class="small">Nothing rewards eating or fleeing. A critter that steers toward apples and away from foxes simply lives longer, so its genes spread.</p>
+            <p class="quote">&ldquo;We never told them to eat.&rdquo;</p>
+          </div>
+        </div>
+        <aside class="notes">
+          This is the design principle of the project: we choose only what a critter senses and how it is scored.
+          It senses <span data-fact="inputs">16</span> numbers, all relative to its heading.
+          For the nearest apple, the two nearest foxes, the nearest point of the fence and the nearest other critter,
+          it knows whether each is to its left or right, behind or ahead, and how close; plus its own energy.
+          The score is the fitness we just saw, how long it stays alive.
+          That is all: no reward for eating, none for running.
+          A critter that happens to steer toward apples and away from foxes lives longer, and is more likely to have children.
+          We never told them to eat.
+        </aside>
+      </section>
+
+      <section>
+        <h2>How a neural network works</h2>
+        <div class="neuron-layout">
+          <div>
+            <svg class="loop neuron" viewBox="0 0 940 500" role="img" aria-label="One neuron: where the apple is and where the fox is, each times a weight, added up with a bias and squashed by tanh into how much to turn">
+              <path class="weight positive" d="M296,120 L522,222"/>
+              <path class="weight negative" d="M296,380 L522,298"/>
+              <path class="arrow" d="M612,52 V150"/>
+              <path class="head" d="M600,148 L612,168 L624,148 z"/>
+              <path class="arrow" d="M702,260 H780"/>
+              <path class="head" d="M778,248 L798,260 L778,272 z"/>
+              <circle class="node" cx="266" cy="120" r="30"/>
+              <circle class="node" cx="266" cy="380" r="30"/>
+              <circle class="node accent" cx="612" cy="260" r="90"/>
+              <text class="sigma" x="612" y="222">Σ</text>
+              <path class="squash" d="M562,312 C600,312 624,262 662,262"/>
+              <text class="label end" x="216" y="104">apple</text>
+              <text class="note end" x="216" y="140">left or right</text>
+              <text class="label end" x="216" y="364">fox</text>
+              <text class="note end" x="216" y="400">left or right</text>
+              <text class="note start" x="356" y="108">positive weight</text>
+              <text class="note start" x="330" y="444">negative weight</text>
+              <text class="note start" x="636" y="40">bias</text>
+              <text class="label start" x="814" y="244">turn</text>
+              <text class="note" x="612" y="392">add up, then squash</text>
+            </svg>
+            <p class="equation"><span class="math">turn = <span class="op">tanh</span>(w<sub>1</sub> <span class="op">·</span> apple + w<sub>2</sub> <span class="op">·</span> fox + b)</span></p>
+            <p class="small muted">One neuron, as an example: a positive weight on where the apple is turns the critter toward it, and a negative weight on where the fox is turns it away.</p>
+          </div>
+          <div class="stack">
+            <div class="card">
+              <h3>A neuron</h3>
+              <p class="small">Multiplies each input by its weight, adds them up with a bias, and squashes the sum with tanh, so the output stays between minus one and one.</p>
+            </div>
+            <div class="card">
+              <h3>A network</h3>
+              <p class="small">Neurons in layers: each layer's outputs are the next layer's inputs. A hidden layer can combine senses: an apple ahead, but a fox beside it.</p>
+            </div>
+            <div class="card accent">
+              <h3>Learning</h3>
+              <p class="small">The weights are all the network knows. Learning means finding good weights. Here nobody sets them: evolution searches for them.</p>
+            </div>
+          </div>
+        </div>
+        <aside class="notes">
+          First, a minute on neural networks, for anyone new to them.
+          A neuron takes a few numbers in, multiplies each by a weight, adds them up with a bias, and squashes the sum with tanh,
+          so the output stays between minus one and one.
+          Here is one neuron that decides how to turn, from two senses: where the apple is, and where the fox is.
+          A positive weight on the apple turns the critter toward it; a negative weight on the fox turns it away.
+          Put neurons side by side in layers, feed one layer into the next, and the network can weigh several senses at once.
+          The weights are everything it knows, so learning means finding good weights. Nobody sets them here: evolution searches for them.
+        </aside>
+      </section>
+
+      <section>
+        <h2>Activation functions</h2>
+        <p class="small muted">The squash at the end of every neuron. Without it, any stack of layers would add up to one big weighted sum.</p>
+        <img class="wide" src="assets/diagrams/activations.svg" alt="tanh, the sigmoid and ReLU side by side on the same scale: tanh between minus one and one, the sigmoid between zero and one, ReLU zero for negative inputs and unbounded above">
+        <div class="card accent why-tanh">
+          <p class="small"><b>Why tanh here.</b> The turn has to go both ways, and tanh gives negative for left and positive for right, never past the maximum turn rate. The throttle reuses it, as <code>(tanh + 1) / 2</code>, from standing still to full speed.</p>
+        </div>
+        <aside class="notes">
+          One detail from the last slide: the squash. Every neuron ends in an activation function.
+          Without one, a stack of layers would add up to a single weighted sum, and depth would buy nothing.
+          Here are three common ones, on the same scale.
+          Tanh, which we use, turns any number into one between minus one and one, centered on zero.
+          The sigmoid is the classic: between zero and one, never negative, handy for a yes-or-no probability.
+          ReLU is the default in deep learning today: zero for negative inputs, and no upper limit.
+          Why tanh here? Our turn has to go both ways: negative is left, positive is right, and it never goes past the maximum turn rate.
+          The throttle reuses it, shifted to run from standing still to full speed.
+        </aside>
+      </section>
+
+      <section>
+        <h2>The brain</h2>
+        <div class="brain-layout">
+          <img src="assets/diagrams/network.svg" alt="The network of the best bird: the senses on the left, the hidden layer in the middle, turn and throttle on the right, every line a weight, blue for positive and red for negative">
+          <div>
+            <p class="step">Each hidden neuron weighs every sense:</p>
+            <div class="sum math" role="math" aria-label="h1 equals tanh of: w1 times apple left-right, plus w2 times apple behind-ahead, plus w3 times apple far-near, and so on for every sense, plus w16 times energy, plus a bias b">
+              <span class="lhs">h<sub>1</sub> = <span class="op">tanh</span>(</span><span class="weight">w<sub>1</sub> <span class="op">·</span></span><span class="sense">apple left-right</span>
+              <span class="plus">+</span><span class="weight">w<sub>2</sub> <span class="op">·</span></span><span class="sense">apple behind-ahead</span>
+              <span class="plus">+</span><span class="weight">w<sub>3</sub> <span class="op">·</span></span><span class="sense">apple far-near</span>
+              <span class="plus">+</span><span class="weight op">…</span><span class="sense muted">fox, fence, neighbor</span>
+              <span class="plus">+</span><span class="weight">w<sub>16</sub> <span class="op">·</span></span><span class="sense">energy</span>
+              <span class="plus">+</span><span class="weight">b)</span><span></span>
+            </div>
+            <p class="step">Each output weighs every hidden neuron:</p>
+            <p class="math output-sum">turn = <span class="op">tanh</span>(v<sub>1</sub> <span class="op">·</span> h<sub>1</sub> + v<sub>2</sub> <span class="op">·</span> h<sub>2</sub> + <span class="op">…</span> + v<sub>16</sub> <span class="op">·</span> h<sub>16</sub> + b)</p>
+            <p class="code-caption">The body of <code>layers</code>, in <code>src/farm/neuro/brain.py</code></p>
+            <pre><code class="language-python" data-source="src/farm/neuro/brain.py">w1, b1, w2, b2 = weights
+inputs = np.asarray(inputs, dtype=w1.dtype)
+hidden = np.tanh(np.einsum("ni,nih-&gt;nh", inputs, w1) + b1)
+return hidden, np.tanh(np.einsum("nh,nho-&gt;no", hidden, w2) + b2)</code></pre>
+            <p class="small muted">Each <code>einsum</code> is all those sums at once, for all <span data-fact="critters">120</span> brains of a round: the first axis, <code>n</code>, is the critter.</p>
+          </div>
+        </div>
+        <aside class="notes">
+          Every critter has the same small network: <span data-fact="inputs">16</span> senses in, one hidden layer of <span data-fact="hidden">16</span> neurons,
+          and <span data-fact="outputs">2</span> outputs, how much to turn and how fast to run.
+          Each hidden neuron is the neuron we just saw, with every sense: each sense times its own weight, all added up with a bias, then tanh.
+          In the picture, the top hidden node is h one; its <span data-fact="inputs">16</span> lines are its weights, blue positive, red negative, thicker when stronger.
+          The turn and the throttle do the same with the hidden values.
+          This is the best bird of the last generation. The topology is fixed; evolution only changes the weights.
+          The code does every sum at once, for all <span data-fact="critters">120</span> brains of a round, with no loop in Python.
+        </aside>
+      </section>
+
+      <section>
+        <h2>The genome</h2>
+        <p class="genome-sum"><span class="math">W<sub>1</sub> + b<sub>1</sub> + W<sub>2</sub> + b<sub>2</sub></span> = <span data-fact="inputs">16</span> × <span data-fact="hidden">16</span> + <span data-fact="hidden">16</span> + <span data-fact="hidden">16</span> × <span data-fact="outputs">2</span> + <span data-fact="outputs">2</span> = <span class="total"><span data-fact="genome_size">306</span> genes</span></p>
+        <img class="wide" src="assets/diagrams/genome.svg" alt="The best bird's weights as four matrices, then the same genes laid end to end as one strip">
+        <p class="small muted">The first generation is random: every gene drawn from a normal distribution with mean zero and standard deviation <span data-fact="init_std">0.5</span>.</p>
+        <aside class="notes">
+          To evolve a network, we need its genes. The genome is simply every weight and bias, laid end to end:
+          <span data-fact="inputs">16</span> times <span data-fact="hidden">16</span> input weights, <span data-fact="hidden">16</span> hidden biases,
+          <span data-fact="hidden">16</span> times <span data-fact="outputs">2</span> output weights and <span data-fact="outputs">2</span> output biases,
+          <span data-fact="genome_size">306</span> numbers in all.
+          At the top are the matrices the network uses; underneath, the same numbers as one strip, which is all that crossover and mutation ever see.
+          Colors are values: blue positive, red negative.
+          The first generation starts from noise, every gene drawn at random around zero, with a standard deviation of <span data-fact="init_std">0.5</span>.
+        </aside>
+      </section>
+
+      <section>
+        <h2>The generation loop</h2>
+        <div class="loop-layout">
+          <svg class="loop flow" viewBox="0 0 620 780" role="img" aria-label="The generation loop: play a round, rank, keep the elites, pick parents, crossover, mutate, and back to the next round">
+            <rect class="box accent" x="120" y="0" width="480" height="96" rx="14"/>
+            <text class="label" x="360" y="34">Play a round</text>
+            <text class="note" x="360" y="70">score: time alive</text>
+            <rect class="box" x="120" y="136" width="480" height="96" rx="14"/>
+            <text class="label" x="360" y="170">Rank</text>
+            <text class="note" x="360" y="206">best first</text>
+            <rect class="box" x="120" y="272" width="480" height="96" rx="14"/>
+            <text class="label" x="360" y="306">Keep the elites</text>
+            <text class="note" x="360" y="342">the top <tspan data-fact="elites">2</tspan>, unchanged</text>
+            <rect class="box" x="120" y="408" width="480" height="96" rx="14"/>
+            <text class="label" x="360" y="442">Pick parents</text>
+            <text class="note" x="360" y="478">pairs from the top <tspan data-fact="parents">8</tspan></text>
+            <rect class="box" x="120" y="544" width="480" height="96" rx="14"/>
+            <text class="label" x="360" y="578">Crossover</text>
+            <text class="note" x="360" y="614">each gene from either parent</text>
+            <rect class="box" x="120" y="680" width="480" height="96" rx="14"/>
+            <text class="label" x="360" y="714">Mutate</text>
+            <text class="note" x="360" y="750">noise on a few genes</text>
+            <path class="arrow" d="M360,96 V118"/>
+            <path class="head" d="M348,116 L360,134 L372,116 z"/>
+            <path class="arrow" d="M360,232 V254"/>
+            <path class="head" d="M348,252 L360,270 L372,252 z"/>
+            <path class="arrow" d="M360,368 V390"/>
+            <path class="head" d="M348,388 L360,406 L372,388 z"/>
+            <path class="arrow" d="M360,504 V526"/>
+            <path class="head" d="M348,524 L360,542 L372,524 z"/>
+            <path class="arrow" d="M360,640 V662"/>
+            <path class="head" d="M348,660 L360,678 L372,660 z"/>
+            <path class="arrow" d="M120,728 H56 Q40,728 40,712 V64 Q40,48 56,48 H100"/>
+            <path class="head" d="M98,36 L118,48 L98,60 z"/>
+          </svg>
+          <div>
+            <p class="small">Once per species, every generation: its <span data-fact="per_species">40</span> critters become <span data-fact="elites">2</span> elites and <span data-fact="children">38</span> children. Nothing else carries over.</p>
+            <p class="code-caption">The body of <code>next_generation</code>, in <code>src/farm/neuro/genetic.py</code></p>
+            <pre><code class="language-python" data-source="src/farm/neuro/genetic.py">n = len(genomes)
+...
+order = rank(fitness, rng)
+elites = genomes[order[: params.elites]]
+pool = genomes[order[: params.parents]]
+
+pairs = pick_parents(params.parents, n - params.elites, rng)
+children = crossover(pool[pairs[:, 0]], pool[pairs[:, 1]], rng)
+children = mutate(children, rng, params.mutation_rate, params.mutation_std)
+return np.concatenate([elites, children]).astype(genomes.dtype)</code></pre>
+          </div>
+        </div>
+        <aside class="notes">
+          This is the whole algorithm, run once per species after every round.
+          Each critter's score is how long it lived. We rank them, best first.
+          The top <span data-fact="elites">2</span> go to the next generation unchanged, so the best brain found so far is never lost.
+          The other <span data-fact="children">38</span> places are children: each picks two different parents among the top <span data-fact="parents">8</span>,
+          mixes their genes, and gets a little noise.
+          Then a new round starts with the new <span data-fact="per_species">40</span>.
+          Species never breed with each other; they only share the farm.
+          The code on the right is the real function, without its signature.
+        </aside>
+      </section>
+
+      <section>
+        <h2>Crossover and mutation</h2>
+        <div class="operators">
+          <img class="wide" src="assets/diagrams/crossover.svg" alt="Crossover: two parents' genes, and a child whose every gene comes from one of them">
+          <img class="wide" src="assets/diagrams/mutation.svg" alt="Mutation: the child before and after, with the few changed genes outlined">
+        </div>
+        <aside class="notes">
+          Here are the two operators on real genes: the two best birds of the last generation, and the first <span data-fact="diagram.window">24</span> of their <span data-fact="genome_size">306</span> genes.
+          Crossover is uniform: for each gene, the child flips a coin and takes it from parent A or from parent B.
+          The letters show where each gene came from.
+          Then mutation: each gene, with probability <span data-fact="mutation.rate">0.1</span>, gets Gaussian noise with a standard deviation of <span data-fact="mutation.std">0.2</span>.
+          In this window <span data-fact="diagram.mutations">4</span> genes changed, outlined, with the change written under them.
+          Crossover recombines what already works; mutation is the only source of anything new.
+        </aside>
+      </section>
+
+      <section class="full video-slide">
+        <video src="assets/videos/grid.mp4" muted playsinline preload="metadata"></video>
+        <h2 class="visually-hidden">Evolution in video</h2>
+        <aside class="notes">
+          Four generations side by side, each replaying the round it was scored on:
+          <span data-fact="milestone.1">0</span> at the top left, then <span data-fact="milestone.2">10</span>, <span data-fact="milestone.3">50</span> and <span data-fact="milestone.4">299</span> in reading order.
+          At generation <span data-fact="milestone.1">0</span> the brains are random: critters drift wherever their weights take them, most starve or are caught,
+          and the round is over in under a minute.
+          By <span data-fact="milestone.2">10</span>, some already head for apples.
+          By <span data-fact="milestone.3">50</span>, the birds clearly forage; the rabbits lag behind.
+          At <span data-fact="milestone.4">299</span>, they eat, keep their distance from foxes, and the round runs to the cap.
+          Each label shows when its round ended.
+          The grid runs about three minutes: talk over it and move on when you like; the video stops when you leave the slide.
+        </aside>
+      </section>
+
+      <section class="full chart-slide">
+        <h2 class="visually-hidden">Fitness over the generations</h2>
+        <img src="assets/charts/fitness.svg" alt="Seconds alive per generation for the bird, the rabbit and the mouse: the mean, the median and the best critter">
+        <aside class="notes">
+          The whole run: <span data-fact="generations">300</span> generations, seconds alive, one panel per species.
+          Blue is the mean critter, orange the median, green the best one.
+          Faint lines are single generations; one round per generation makes them noisy, so the solid lines are moving averages.
+          The best bird and the best mouse reach the <span data-fact="round.cap">180</span>-second cap within about a hundred generations; the best rabbit only near the end.
+          The mean is what matters, and it keeps climbing much more slowly.
+          The rabbit is the slowest learner.
+          Progress is not steady either: the mouse's mean fell back in the middle of the run, then climbed again.
+          When each generation is judged on one round, selection sometimes keeps the lucky instead of the good.
+          The dotted lines mark the generations in the videos.
+        </aside>
+      </section>
+
+      <section>
+        <h2>What each species learned</h2>
+        <p class="small muted">Mean lifetime on <span data-fact="eval.seeds">10</span> evaluation rounds that training never played, the same rounds for both generations.</p>
+        <table class="learned small">
+          <thead>
+            <tr><th></th><th class="num">generation <span data-fact="eval.first">0</span></th><th class="num">generation <span data-fact="eval.last">299</span></th><th class="num">factor</th><th>what it learned</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>bird</td><td class="num"><span data-fact="life.first.bird">21.1</span> s</td><td class="num"><span data-fact="life.last.bird">82.3</span> s</td><td class="num factor"><span data-fact="factor.bird">×3.90</span></td><td>The hungriest body learned to forage: it eats the most apples, and few birds starve now. Foxes catch most of them in the end.</td></tr>
+            <tr><td>rabbit</td><td class="num"><span data-fact="life.first.rabbit">21.9</span> s</td><td class="num"><span data-fact="life.last.rabbit">74.4</span> s</td><td class="num factor"><span data-fact="factor.rabbit">×3.40</span></td><td>The slowest learner. It eats far more than at first, but it still starves more often than the other two.</td></tr>
+            <tr><td>mouse</td><td class="num"><span data-fact="life.first.mouse">28.5</span> s</td><td class="num"><span data-fact="life.last.mouse">101.7</span> s</td><td class="num factor"><span data-fact="factor.mouse">×3.57</span></td><td>The slowest body, with the largest reserve. At first the foxes' easiest prey; now it lives longest.</td></tr>
+          </tbody>
+        </table>
+        <aside class="notes">
+          Training scores are noisy, so we measured on <span data-fact="eval.seeds">10</span> fixed rounds that training never played,
+          the same rounds for generation <span data-fact="eval.first">0</span> and generation <span data-fact="eval.last">299</span>.
+          Every species lives more than three times longer.
+          The bird gains the most. With the smallest reserve, food is its first problem, and it became the best forager;
+          now it is the foxes that end most birds.
+          The rabbit learns slowest, and it still starves more often than the others.
+          The mouse starts as the foxes' easiest prey, the slowest body on the farm, and ends living longest.
+          Did they also learn to hide behind each other? That is the last slide's open question.
+        </aside>
+      </section>
+
+      <section>
+        <h2>Limits and next steps</h2>
+        <div class="cols">
+          <div>
+            <h3>Limits</h3>
+            <ul class="small">
+              <li><b>One noisy round</b> per generation: selection sometimes keeps the lucky.</li>
+              <li><b>A fixed topology:</b> evolution tunes weights, never adds a neuron.</li>
+              <li><b>Scripted foxes:</b> the critters learn against one strategy that never changes.</li>
+              <li><b>Wasted experience:</b> a whole life becomes one number.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Next steps</h3>
+            <ul class="small">
+              <li><b>NEAT:</b> evolve the topology along with the weights.</li>
+              <li><b>Co-evolve the foxes,</b> so the predators learn back.</li>
+              <li><b>PPO on the same farm:</b> compare with the usual deep reinforcement learning method.</li>
+              <li><b>Another game:</b> the brain and the genetic algorithm import nothing from the farm.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="card accent open-question">
+          <h3>Open question: a selfish herd?</h3>
+          <p class="small">Foxes chase the nearest critter, so one with others between it and the fox is safer. The neighbor sense makes that strategy possible. Whether it evolved, we have not measured yet.</p>
+        </div>
+        <aside class="notes">
+          Each generation is judged on one noisy round, so selection sometimes keeps the lucky.
+          The network's shape is fixed. The foxes never adapt. And evolution throws away almost everything a critter experienced; it keeps one number per life.
+          Next steps: NEAT evolves the topology as well as the weights. Co-evolving the foxes would start an arms race.
+          Training PPO, the usual deep reinforcement learning method, on the same farm would show how evolution compares.
+          And the brain and the genetic algorithm import nothing from the farm, so another game is just another environment.
+          The open question: biologists call it the selfish herd. A critter with others between it and a fox is safer, and our critters can sense their neighbors.
+          Whether that evolved here, we have not measured yet.
+        </aside>
+      </section>
+
+    </div>
+  </div>
+
+  <nav class="deck-bar" aria-label="Slides">
+    <button type="button" class="deck-prev">&#9664; Previous</button>
+    <select class="deck-picker" aria-label="Go to slide"></select>
+    <span class="deck-position" aria-live="polite"></span>
+    <button type="button" class="deck-next">Next &#9654;</button>
+  </nav>
+
+  <script src="vendor/reveal.js/reveal.js"></script>
+  <script src="vendor/reveal.js/plugin/notes.js"></script>
+  <script src="vendor/reveal.js/plugin/highlight.js"></script>
+  <script src="deck.js"></script>
+</body>
+</html>

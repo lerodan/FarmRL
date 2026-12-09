@@ -11,6 +11,7 @@ DEFAULT_MILESTONES = "0,10,50,last"
 """The milestone generations of the videos and the charts."""
 VIDEOS_DIR = Path("presentation/assets/videos")
 CHARTS_DIR = Path("presentation/assets/charts")
+DIAGRAMS_DIR = Path("presentation/assets/diagrams")
 
 WATCH_KEYS = (
     "keys: space pauses and resumes; + and - change the speed (x0.25 to x8); r restarts the "
@@ -183,6 +184,19 @@ def build_parser() -> argparse.ArgumentParser:
         f"(default: {DEFAULT_MILESTONES}, the generations of the videos)",
     )
 
+    diagrams = commands.add_parser(
+        "diagrams",
+        help="draw a run's diagrams for the slides from its best genomes: the network, the "
+        "genome, a crossover and a mutation, plus the activation functions, as SVG",
+    )
+    diagrams.add_argument("--run", type=Path, required=True, help="run directory")
+    diagrams.add_argument(
+        "--out-dir",
+        type=Path,
+        default=DIAGRAMS_DIR,
+        help=f"where the diagrams go (default: {DIAGRAMS_DIR})",
+    )
+
     for command_parser in commands.choices.values():
         command_parser.set_defaults(command_parser=command_parser)
     return parser
@@ -210,6 +224,8 @@ def main(argv: list[str] | None = None) -> int:
         return _record(config, args)
     if args.command == "plot":
         return _plot(args)
+    if args.command == "diagrams":
+        return _diagrams(args)
 
     from farm.replay import ReplayError, until_all_dead
 
@@ -426,6 +442,20 @@ def _plot(args: argparse.Namespace) -> int:
     try:
         written = write_charts(load_run(args.run), args.out_dir, args.milestones)
     except (NotARunError, ChartError) as error:
+        print(f"farm: error: {error}", file=sys.stderr)
+        return 1
+    for path in written:
+        print(f"wrote {path}")
+    return 0
+
+
+def _diagrams(args: argparse.Namespace) -> int:
+    from farm.diagrams import DiagramError, write_diagrams
+    from farm.runs import NotARunError, load_run
+
+    try:
+        written = write_diagrams(load_run(args.run), args.out_dir)
+    except (NotARunError, DiagramError) as error:
         print(f"farm: error: {error}", file=sys.stderr)
         return 1
     for path in written:
